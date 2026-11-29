@@ -10,6 +10,13 @@
   doubt first, comfort before efficiency, no contradicting advice. The
   Curve tab gets heating-curve advice: curve shape, bands away from the
   curve and which end of the curve to move in the current weather.
+- Day reports (#542): "day" is a period type of its own (get_report,
+  export_reports, the Reports card), built with every day and once for the
+  days stored before; compared with the day before or the same date last
+  year; its report carries the hours of the day from cop_hourly.
+- Reports card 1.1.0: Day in the period drop-down, the header's Good /
+  Watch / Act explained under the controls, charts with gridlines, values,
+  a COP axis and averages on every tab, sparklines in the Overview tiles.
 
 ### Fixed
 - P1/P2 bridge on a unit without backup heater (#533, EDLA04E2V3): BUH
@@ -62,6 +69,9 @@
 - `tests/test_42_efficiency_diagnosis.py`: the main advice on the newest
   diagnostics (1.33.0 EPRA08 suspect COP, 1.33.0 EDLA04 P1/P2, 1.31.0
   installs) and invariants over every corpus file; the reported cases.
+- `tests/test_542_day_reports.py`: day keys and references, the build and the
+  one-time build for older days, the hours of a day, the Reports card with a
+  real day report (EN / NL / FR).
 
 ## [1.33.0] - 2026-11-28
 
