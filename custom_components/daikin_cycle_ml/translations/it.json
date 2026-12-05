@@ -32,13 +32,15 @@
           "compressor_rps_threshold": "Soglia RPS compressore",
           "power_sensor_entity": "Sensore di potenza (riserva facoltativa)",
           "fallback_power_threshold_w": "Soglia di potenza di riserva",
-          "indoor_temp_sensor": "Sensore temperatura interna"
+          "indoor_temp_sensor": "Sensore temperatura interna",
+          "room_setpoint_entity": "Setpoint stanza (facoltativo)"
         },
         "data_description": {
           "compressor_rps_threshold": "Compressore ACCESO quando RPS >= questo valore. Predefinito 3. Aumenta per ignorare brevi picchi.",
           "power_sensor_entity": "Facoltativo. Usato come riserva quando gli RPS sono assenti o zero. Lascia vuoto per disattivare.",
           "fallback_power_threshold_w": "Soglia di potenza (W) per il sensore di riserva. Predefinito 200. Più basso = più sensibile.",
-          "indoor_temp_sensor": "Sensore facoltativo per la temperatura interna (usato per la feature ML indoor_temp_avg)."
+          "indoor_temp_sensor": "Sensore facoltativo per la temperatura interna (usato per la feature ML indoor_temp_avg).",
+          "room_setpoint_entity": "Facoltativo. La temperatura della stanza desiderata: un termostato (il suo obiettivo), un input_number, un number o un sensore. Senza, si usa il setpoint ambiente Daikin (RT setpoint), altrimenti la temperatura interna di riferimento del profilo casa. Impostalo se regoli sull'acqua di mandata senza termostato ambiente Daikin."
         }
       },
       "pendulum": {
@@ -351,12 +353,14 @@
               "power_sensor_entity": "Sensore di potenza (riserva)",
               "cop_sensor_entity": "Sensore COP",
               "indoor_temp_sensor": "Sensore temperatura interna",
+              "room_setpoint_entity": "Setpoint stanza (facoltativo)",
               "buh_power_sensor_entity": "Sensore potenza BUH"
             },
             "data_description": {
               "power_sensor_entity": "Facoltativo. Usato come riserva quando gli RPS non sono disponibili.",
               "cop_sensor_entity": "Sensore COP globale, es. sensor.altherma_global_cop. Usato per cop_samples.",
               "indoor_temp_sensor": "Facoltativo. Usato per la feature indoor_temp_avg (dim #10).",
+              "room_setpoint_entity": "Facoltativo. La temperatura della stanza desiderata: un termostato (il suo obiettivo), un input_number, un number o un sensore. Senza, si usa il setpoint ambiente Daikin (RT setpoint), altrimenti la temperatura interna di riferimento del profilo casa. Impostalo se regoli sull'acqua di mandata senza termostato ambiente Daikin.",
               "buh_power_sensor_entity": "Facoltativo. Misuratore di potenza della resistenza ausiliaria quando è su un circuito dedicato (es. sensor.weerstand_power). Sommato al sensore di potenza per potenza elettrica e COP; non usato per il rilevamento del compressore."
             }
           },
@@ -777,7 +781,7 @@
           "outdoor_sensor_entity": "Un sensore di temperatura esterna all'ombra per i valori dell'edificio, al posto del sensore dell'unità (che sole e sbrinamento possono falsare). Vuoto = sensore dell'unità.",
           "room_source": "Quale lettura ambiente usano i valori dell'edificio. Automatico: il sensore ambiente scelto in configurazione (Configura → Dispositivo), altrimenti la lettura della pompa di calore o del termostato P1/P2. Media di entrambi: la media dei due quando distano meno di 3 K (due stanze dicono di più sull'intera casa).",
           "weather_entity": "Un'entità meteo con previsioni orarie (temperatura, nuvolosità). La previsione riscaldamento le usa per il resto di oggi e per domani al posto della temperatura esterna di oggi. Vuoto = nessuna previsione. Gratuito, senza account né chiave API: Open-Meteo Enhanced (open_meteo_local; nuvolosità oraria, giorni locali). Senza previsioni la previsione ripete il meteo di oggi.",
-          "lwt_trim_forecast": "Spento: non viene calcolato nulla. Consiglia: Daikin Cycle ML guarda avanti sul tempo di reazione del pavimento (previsioni meteo, sole, dispersione misurata) e pubblica la correzione che l'acqua di mandata dovrebbe avere adesso (sensore Correzione LWT consigliata); niente la segue, la scheda Controllo la confronta con i passi della regolazione comfort. Segui: il blueprint di regolazione comfort (1.2.0) va verso il consiglio, 1 K per attesa entro i suoi limiti, e torna alla sua regola sulla stanza finché il consiglio è sconosciuto. Servono un'entità meteo e una dispersione appresa."
+          "lwt_trim_forecast": "Spento: non viene calcolato nulla. Consiglia: Daikin Cycle ML guarda avanti sul tempo di reazione del pavimento (previsioni meteo, sole, dispersione misurata) e pubblica di quanti gradi l'acqua di mandata deve cambiare da adesso (sensore Correzione LWT consigliata, 0 = lasciarla); niente la segue, la scheda Controllo la confronta con i passi della regolazione comfort. Segui: il blueprint di regolazione comfort (1.2.1) fa un passo nella direzione del consiglio, 1 K per attesa entro i suoi limiti, mai contro una stanza troppo fredda o troppo calda, e usa la sua regola sulla stanza finché il consiglio è sconosciuto. Servono un'entità meteo e una dispersione appresa."
         }
       }
     },
@@ -1726,7 +1730,7 @@
       "options": {
         "off": "Spento",
         "advise": "Consiglia (ombra, niente lo segue)",
-        "follow": "Segui (la regolazione comfort va verso di lui)"
+        "follow": "Segui (la regolazione comfort va nella sua direzione)"
       }
     }
   },

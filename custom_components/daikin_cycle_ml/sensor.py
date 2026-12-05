@@ -397,6 +397,11 @@ def _live_temps(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
         room = _safe_float_text(st.state) if st is not None else None
         if room is not None:
             temps["room_c"] = room
+    # the user's own room setpoint wins over the controller's RT setpoint
+    from .coordinator import room_setpoint_from_entity
+    own_sp = room_setpoint_from_entity(hass, (getattr(c, "options", None) or {}).get("room_setpoint_entity"))
+    if own_sp is not None:
+        temps["room_setpoint_c"] = own_sp
     return temps
 
 
@@ -1288,8 +1293,19 @@ def _attrs_runtime_buh_today_s(
         "step1_s": int(s1),
         "step2_s": int(s2),
         "step_split_source": "computed",
+        **_buh_defrost_split(_snap, entity_total, computed_total),
         **_buh_energy(c, _snap, s1, s2),
     }
+
+
+def _buh_defrost_split(snap: dict[str, Any], total: int, computed: int) -> dict[str, Any]:
+    """BUH time during a defrost or its recovery (the unit protects the water)
+    and the rest: only the rest says something about the curve or settings.
+    The measured share scales the native total when the two differ."""
+    d = float(snap.get("buh_defrost_s", 0.0) or 0.0)
+    share = min(1.0, d / computed) if computed > 0 else 0.0
+    in_defrost = int(round(total * share))
+    return {"defrost_s": in_defrost, "outside_defrost_s": max(0, total - in_defrost)}
 
 
 def _buh_energy(

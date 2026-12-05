@@ -61,6 +61,7 @@ are not needed for detection.
 | `buh_power_sensor_entity` | Electrical power of the backup heater, added for COP only |
 | `cop_sensor_entity` | A COP sensor of your own (otherwise COP is computed) |
 | `indoor_temp_sensor` | Room temperature for the curve advice's comfort guard |
+| `room_setpoint_entity` | The room temperature you want: a thermostat (its target), an `input_number`, a `number` or a sensor. Wins over the Daikin room setpoint (*RT setpoint*, which the controller keeps at 20 °C even when it controls on leaving water) and the home profile's reference indoor temperature. Used by the curve advice, the comfort verdicts on the cards, the blueprints and the forecast trim advice (unless the comfort trim reports its own target) |
 
 Check the unit: a power sensor in kW or kWh instead of W, or a COP sensor
 that reads 0 between runs, makes samples drop silently.
@@ -104,7 +105,7 @@ that reads 0 between runs, makes samples drop silently.
 |---|---|---|
 | `compressor_rps_threshold` | 3 | The compressor counts as running above this speed |
 | `fallback_power_threshold_w` | 200 | Running when the power sensor is above this and there is no speed |
-| `power_sensor_entity`, `buh_power_sensor_entity`, `cop_sensor_entity`, `indoor_temp_sensor` | | See [§2](#2-source-sensor) |
+| `power_sensor_entity`, `buh_power_sensor_entity`, `cop_sensor_entity`, `indoor_temp_sensor`, `room_setpoint_entity` | | See [§2](#2-source-sensor) |
 | `comfort_min_c`, `comfort_max_c` | 20, 24 | Comfort guard of the curve advice |
 
 ### 4.2 Pendulum
@@ -209,7 +210,7 @@ fields only turn it into numbers you can compare.
 | `outdoor_sensor_entity` | An outdoor sensor in the shade for the building values, instead of the unit's own sensor |
 | `room_source` | `auto` (the room sensor from Configure → Device, else the unit's or P1/P2 thermostat's reading), `sensor`, `unit` or `combined` (the mean of both within 3 K) |
 | `weather_entity` | A `weather.*` entity with an hourly forecast (temperature, clouds). The heat forecast uses it for the rest of today and tomorrow, and each day is judged by the forecast stored the evening before ([Reports §1.3](REPORTS.md#13-with-a-weather-forecast)). Recommended: [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local), free, no API key, hourly clouds. Empty = no forecast; the cards then ask for one |
-| `lwt_trim_forecast` | *Off* (default), *Advise* or *Follow*: the forecast trim advice ([#596](https://github.com/elRadix/daikin_cycle_ml/issues/596), sensor `recommended_lwt_trim`). Advise looks ahead over the floor's response time (weather forecast, sun, the measured heat loss) and publishes the water offset that suits what is coming; nothing follows it (shadow mode). Follow: the comfort trim blueprint (1.2.0) steps towards it, 1 K per cooldown within its limits. Needs `weather_entity` and a learned heat loss. Also on the Efficiency card: Control tab, **Turn on (advice only)** and **Let the trim follow it**, or ⚙ Setup |
+| `lwt_trim_forecast` | *Off* (default), *Advise* or *Follow*: the forecast trim advice ([#596](https://github.com/elRadix/daikin_cycle_ml/issues/596), sensor `recommended_lwt_trim`). Advise looks ahead over the floor's response time (weather forecast, sun, the measured heat loss) and publishes how many kelvin the leaving water should change from now (0 = keep it); nothing follows it (shadow mode). Follow: the comfort trim blueprint (1.2.1) steps the way it points, 1 K per cooldown within its limits, never against a room that is off its target. Needs `weather_entity` and a learned heat loss. Also on the Efficiency card: Control tab, **Turn on (advice only)** and **Let the trim follow it**, or ⚙ Setup |
 
 The heat loss needs a flow measurement: without one, `building_heat_loss`
 stays unknown with the reason `no_flow_measurement` and a repair notice
