@@ -50,6 +50,7 @@ from .engine.thermal import (
 )
 from .engine.thermal import (
     dt_from_attrs as _dt_from_attrs,
+    flow_reversed as _flow_reversed,
 )
 from .engine.thermal import (
     flow_from_attrs as _flow_from_attrs,
@@ -343,6 +344,7 @@ def _value_thermal_power_live(
         dt_k=_dt_from_attrs(s.attrs),
         rps=_rps_from_attrs(s.attrs),
         mode=s.mode,
+        reversed_flow=_flow_reversed(s.attrs, s.mode),
     )
     return kw
 
@@ -359,6 +361,7 @@ def _attrs_thermal_power_live(
         power_w=power_w, cop=cop, flow_lmin=flow_lmin,
         dt_k=dt_k, rps=rps,
         mode=s.mode,
+        reversed_flow=_flow_reversed(s.attrs, s.mode),
     )
     return {
         "input_power_w": power_w,
@@ -831,6 +834,10 @@ def _attrs_stooklijn(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, 
         "buckets": data.get("buckets") or {},
         "offset_delta_c": data.get("offset_delta_c"),
         "slope_delta": data.get("slope_delta"),
+        # #582: days the room stayed above the comfort maximum, and whether
+        # the flow temperature follows the weather at all
+        "overheating": data.get("overheating"),
+        "curve_flatness": data.get("curve_flatness"),
         # #427: DHW too; the measured data stays (buckets, LWT)
         "suppressed_by": (
             data.get("reason")

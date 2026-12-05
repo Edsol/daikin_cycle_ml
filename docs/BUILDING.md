@@ -101,7 +101,7 @@ The fit uses the last 120 days.
 | Check | Why |
 |---|---|
 | Heat measured for at least 90 % of the day (hot-water time and a stopped pump count as measured: the house gets no heat then; a day rebuilt from history counts when 90 % of its heating runtime was measured) | A partly measured day under-counts the heat |
-| Room drifted at most 0.5 K | Otherwise the floor stored or gave back heat |
+| Room drifted at most 0.5 K; with underfloor heating and a floor area in the home profile, at most 2 K, and the heat the screed stored or gave back (screed capacity × drift) is taken off the day's heat | A changing room temperature means heat went into or came out of the floor |
 | Defrost at most 10 % of the day | Long defrosts disturb the measurement |
 | Room − outdoor at least 3 K, and heat > 0 | On mild days the gains dominate |
 
@@ -129,7 +129,14 @@ The heat loss is published once:
 
 - there are at least **14 valid days**;
 - the outdoor temperature varied by at least **6 K** between them;
-- the line explains the data (**r² ≥ 0.4**).
+- the line explains the data (**r² ≥ 0.4**), or the heat loss itself is
+  known within 5 % while single days scatter around the line (a floor
+  that stores heat, a fixed flow temperature that overheats mild days):
+  the attribute `scatter` is then true.
+
+Internal gains cannot be negative. When the free fit gives negative gains
+(the house got more heat on mild days than the line says, typical of a
+flat curve) the line is fitted through zero and `gains_clamped` is true.
 
 Until then the sensor `building_heat_loss` is *unknown*, the provisional
 value is in its attribute `ua_w_k_learning`, the card shows *Learning: n of

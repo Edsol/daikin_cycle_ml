@@ -4,6 +4,23 @@
 
 ### Fixed
 
+- Heat loss (#582): internal gains came out negative on an underfloor
+  install with a fixed flow temperature (-789 W), the fit stayed
+  unpublished and the heat forecast read unknown. Gains cannot be negative:
+  the line is fitted through zero (`gains_clamped`), and a heat loss known
+  within 5 % is published even when single days scatter (`scatter`). That
+  install now reads 182 W/K.
+- Heating-curve advice (#582): a room above the comfort maximum on mild
+  days (22.5 °C for a maximum of 22) read "keep, room warm enough". A day
+  mean more than 0.3 K above `comfort_max_c` in the last 3 days now advises
+  a cooler curve (`room_too_warm`). New attributes `overheating` and
+  `curve_flatness` (the same water temperature from frost to mild weather).
+- Building day (#582): the I/U mode kept reading "DHW" for 33 h while the
+  unit stood still after a tank run; the day kept 2.7 h of space-heat
+  coverage and left the heat-loss and forecast scoring. With the
+  compressor stopped and the 3-way valve on the space circuit the water
+  goes to the house and is measured.
+
 - Reports (#570): a day whose COP samples all passed no longer fails as a
   whole. The day check used Carnot with the curve advice's lift offsets, a
   third below the per-sample ceiling (5.42 against 8.03 at A2.6/W28): 13 of
@@ -63,6 +80,18 @@
 
 ### Changed
 
+- Heat loss (#578): with underfloor heating and a floor area set, a day
+  whose room drifted is corrected for the heat the screed stored or gave
+  back (capacity x drift, up to 2 K) instead of being left out above
+  0.5 K.
+- Heat forecast (#578): a unit that hardly stops (mean duty 90 % or more)
+  is not forecast below its learned output at minimum compressor speed
+  (one install ran at 15 rps all day, 45 % above the forecast). New
+  attribute `min_output_floor`.
+- Water dT (#578): `dt_from_attrs` keeps the size, the new
+  `dt_signed_from_attrs` the sign. A defrost that cools the water during
+  hot water or heating is no longer booked as heat delivered by flow x dT
+  (`calculation_source` `reversed`).
 - CI (#575): the pull-request checks run in one workflow, `ci.yml`, with
   the same required job names. Nothing runs again on the push to main
   (squash merges of up-to-date green PRs); a weekly run on main and
@@ -85,6 +114,13 @@
   12-05 (added to the corpus): day check on its own COP bands, whole-day
   and month COP, kWh per degree day, degradation hours of a 19 h run, the
   bounded alerts-today read, redaction of the home profile.
+- `tests/test_578_enhancements.py`: signed dT and a DHW defrost, the
+  forecast floor with install 2's learned minimum output, heat-loss points
+  corrected for stored heat.
+- `tests/test_582_overheating.py`: replay of an underfloor install's
+  diagnostics of 12-05 (added to the corpus): fit through zero on its 32
+  heat-loss points, the overheated day and the curve advice, the flat
+  curve of its COP bands, an idle day behind a stale "DHW" label.
 - `tests/test_575_ci_workflows.py`: the required checks stay reachable
   (job names, no workflow path filter, docs-only tests found).
 
