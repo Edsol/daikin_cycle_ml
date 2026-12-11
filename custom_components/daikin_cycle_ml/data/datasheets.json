@@ -1816,16 +1816,10 @@
           "t_lwc": 35,
           "cop": 5.04,
           "hc": 4.4
-        },
-        {
-          "label": "A12/W35",
-          "t_out": 12,
-          "t_lwc": 35,
-          "cop": 7.71
         }
       ],
       "hc_max_a7": 5.12,
-      "ref": "Daikin Altherma hybrid R brochure, Specifications EHYHBH/EHYHBX + EVLQ (EN14511 Ta 7/6 C LWC 35 C dT5); EVLQ08 also Daikin Spain spec sheet EVLQ08CV3 + EHYHBX08AV3. A-10/A-7/A2/A12 points unverified.",
+      "ref": "Daikin Altherma hybrid R brochure, Specifications EHYHBH/EHYHBX + EVLQ (EN14511 Ta 7/6 C LWC 35 C dT5); EVLQ08 also Daikin Spain spec sheet EVLQ08CV3 + EHYHBX08AV3. A-10/A-7/A2 points unverified; unverified A12/W35 partial-load point removed.",
       "verified": true
     },
     "evlq08cv3": {
@@ -1861,16 +1855,10 @@
           "t_lwc": 35,
           "cop": 4.45,
           "hc": 7.4
-        },
-        {
-          "label": "A12/W35",
-          "t_out": 12,
-          "t_lwc": 35,
-          "cop": 7.27
         }
       ],
       "hc_max_a7": 10.02,
-      "ref": "Daikin Altherma hybrid R brochure, Specifications EHYHBH/EHYHBX + EVLQ (EN14511 Ta 7/6 C LWC 35 C dT5); EVLQ08 also Daikin Spain spec sheet EVLQ08CV3 + EHYHBX08AV3. A-10/A-7/A2/A12 points unverified.",
+      "ref": "Daikin Altherma hybrid R brochure, Specifications EHYHBH/EHYHBX + EVLQ (EN14511 Ta 7/6 C LWC 35 C dT5); EVLQ08 also Daikin Spain spec sheet EVLQ08CV3 + EHYHBX08AV3. A-10/A-7/A2 points unverified; unverified A12/W35 partial-load point removed.",
       "verified": true
     },
     "ebla09da3w1": {
