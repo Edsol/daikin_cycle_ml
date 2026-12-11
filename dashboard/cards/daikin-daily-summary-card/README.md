@@ -36,7 +36,7 @@ paste**, and it updates with the integration.
 *vs. the [Daily summary (tabbed)](../daily-summary-tabbed/README.md) YAML
 card:* the same per-day data and figures, plus the **Today** tab with the
 live run and today's alerts, a **visual editor**, the **card picker**,
-**several heat pumps**, and **no HACS frontend cards**. Updates arrive with
+**several heat pumps**, and **no frontend cards from the Marketplace**. Updates arrive with
 the integration: no re-pasting.
 
 ---
@@ -56,7 +56,7 @@ the integration: no re-pasting.
 
 ## Installation
 
-1. Update Daikin Cycle ML (HACS) and restart Home Assistant.
+1. Update Daikin Cycle ML (Settings → Marketplace) and restart Home Assistant.
 2. Refresh the browser once (`Ctrl`+`Shift`+`R`; in the app: pull down).
 3. **Edit dashboard → + Add card**, search **Daikin Cycle ML · Daily summary**.
 4. Pick the options in the visual editor (all optional) and **Save**.
@@ -81,12 +81,12 @@ All optional. The visual editor sets them; in YAML:
 | `default_tab` | `today` | `today`, `overview`, `quality`, `cycles`, `duration`, `events` | Tab shown first |
 | `window` | `7` | `7`, `15`, `30` | Days shown first (tabs Overview to Events) |
 | `tabs` | all | list of tabs | Tabs to show, in this order |
-| `language` | auto | `en`, `nl`, `fr` | Card language; auto = Home Assistant language, then the integration language, then English |
+| `language` | auto | `en`, `nl`, `fr`, `it` | Card language; auto = Home Assistant language, then the integration language, then English |
 | `show_help` | `true` | `true`, `false` | Explanation line under each tab |
 
 ### Language and theme
 
-The card speaks the Home Assistant language (English, Dutch or French);
+The card speaks the Home Assistant language (English, Dutch, French or Italian);
 `language` forces one. Numbers and dates follow that language (`5,2` in
 Dutch and French). Colours come from the Home Assistant theme, so the dark
 theme needs no option:
@@ -120,6 +120,10 @@ worst day to open it on the Quality tab.
 One point per day: the average score of the cycles that started that day.
 Bands: good ≥ 70, mid 40–70, low < 40; the dashed line is the period
 average.
+
+A day covered only by a run that started earlier (one run of several days)
+shows that run's score as an open, dashed point. It is not counted again in
+the average or the day counts.
 
 ### Cycles
 
@@ -201,14 +205,34 @@ Second heat pump:
 
 ---
 
-## Diagnostics for a bug report
+## Setup tab
 
-At the bottom of the card, **Download** saves the diagnostics file and
-**Copy** puts it on the clipboard, ready to paste into a
-[GitHub issue](https://github.com/elRadix/daikin_cycle_ml/issues/new/choose).
-It is Home Assistant's diagnostics file for the heat pump this card shows,
-without the list of every other custom integration Home Assistant adds to
-its own download. An administrator account is needed.
+**⚙ Setup** under the card (next to the card version) opens the card's
+Setup tab; **← Back to the card** closes it. The button shows how many
+inputs need a look (for example *2 to check*). The tab has:
+
+- **Versions**: this card, the integration and the heat pump model.
+- **Data the card uses**: source, water temperatures, flow, outdoor temperature, power meter, model; each OK, optional, to check or
+  missing, with what to do when it is not OK (for example *No room sensor:
+  comfort and heat loss need one*).
+- **Rules and numbers**: the thresholds the card judges by and what it has
+  learned or stored so far.
+- **Settings**: the cycle thresholds: short run and short pause, good run, good pause and good ΔT, target cycles per day, pendulum limit. Same labels, help and ranges as
+  Settings → Devices & services → Daikin Cycle ML → Configure. An
+  administrator can change them here; *Save* reloads the integration. An
+  emptied field goes back to the default.
+- **Documentation**: this guide and the related docs.
+- **Help and bug reports**: *Report an issue* opens a GitHub bug report with
+  the card, the versions and the model filled in; **Download** saves the
+  diagnostics file as `daikin_cycle_ml_diagnostics_<date>_<time>.json` and **Copy** puts it on the clipboard (Home Assistant's
+  diagnostics file for this heat pump, without the list of every other
+  custom integration). An administrator account is needed.
+
+Once an automation uses a Daikin Cycle ML blueprint, a badge next to
+**⚙ Setup** says who controls the heat pump (🤖 *Controlled by 2
+blueprint(s)*, ✋ *Manual control*; orange when a blueprint needs a look).
+Tap it for the Control sensor; the Efficiency card's **Control** tab has the
+details and the on / off switches ([blueprint guide](../../../docs/BLUEPRINTS.md)).
 
 ## Troubleshooting
 

@@ -16,6 +16,13 @@
     track_ok_k: 1.0,        /* 10-min mean within ±1 K of the target */
     track_bad_k: 2.0,       /* more than 2 K off = not following the curve */
     settle_min: 10,         /* first 10 min of a run: still heating up */
+    rise_k10: 0.3,          /* #623: water rising faster (K per 10 min): warming up */
+    step_up_k: 0.5,         /* target raised this much in 30 min: give it time */
+    recover_min: 20,        /* after a defrost the water climbs back */
+    top_share: 0.85,        /* below this share of the top speed: the unit holds back */
+    window_min: 60,         /* the tracker judges the last hour of heating ... */
+    collect_min: 30,        /* ... once 30 min of it were settled */
+    settle_run_min: 30,     /* settled: 30 min into a run */
     dt_low_k: 3.0,          /* defaults for a 5 K target; see dtLimits() */
     dt_high_k: 8.0,
     dt_design_k: 5.0,       /* Daikin default design ΔT for space heating */
@@ -26,6 +33,7 @@
     cop_ok_ratio: 0.9,      /* measured COP >= 90 % of the datasheet */
     cop_bad_ratio: 0.75,
     cop_suspect_ratio: 1.4, /* far above the datasheet: check the meter */
+    low_output_share: 0.3,  /* #569: below 30 % of the rated output the datasheet COP does not apply */
     liquid_watch_k: 6.0,    /* R3T (liquid) − LWT */
     carnot_low: 0.30,
     carnot_ok: 0.40,
@@ -47,6 +55,32 @@
   const RANK = { bad: 3, watch: 2, good: 1, info: 0 };
   const worst = (list) => list.filter(Boolean).reduce((a, b) => (RANK[b.lvl] > RANK[a.lvl] ? b : a), v("info", "none"));
 
+  /* #623: one reading cannot tell a shortfall. The last hour of history,
+     only its settled heating (no hot water, backup heater or defrost, 30
+     min into the run and 20 min after a defrost): time-weighted mean of
+     leaving water minus target and compressor speed, and its minutes. */
+  function settledWindow(buf, now) {
+    const from = now - LIMITS.window_min * 60, sp = (buf && buf.spans) || {};
+    const spans = (role) => P.data.toSpans(sp[role], now);
+    const runs = spans("compressor_running"), dhw = spans("dhw_active"), buh = spans("buh_active"), dfr = spans("defrost_active");
+    const inside = (list, t, pre, post) => list.some((x) => t >= x.from - pre && t < x.to + post);
+    const runOf = (t) => runs.find((x) => t >= x.from && t <= x.to);
+    const smp = ((buf && buf.samples) || []).filter((x) => x.t <= now);
+    let dur = 0, gap = 0, rps = 0, rdur = 0;
+    smp.forEach((x, i) => {
+      const end = Math.min(i + 1 < smp.length ? smp[i + 1].t : now, x.t + 120);
+      const t0 = Math.max(x.t, from);
+      if (end <= t0 || !(x.kw > 0) || x.lwt === null || x.sp === null || !isFinite(x.lwt) || !isFinite(x.sp)) return;
+      const run = runOf(t0);
+      if (runs.length && (!run || t0 - run.from < LIMITS.settle_run_min * 60)) return;
+      if (inside(dhw, t0, 0, 0) || inside(buh, t0, 0, 0) || inside(dfr, t0, 0, LIMITS.recover_min * 60)) return;
+      const d = end - t0;
+      dur += d; gap += (x.lwt - x.sp) * d;
+      if (x.rps !== null && isFinite(x.rps)) { rps += x.rps * d; rdur += d; }
+    });
+    return { min: Math.round(dur / 60), gap: dur ? gap / dur : null, rps: rdur ? rps / rdur : null };
+  }
+
   function heatingSteady(L, now) {
     return L.running && L.mode === "heating" && !L.defrost
       && !(L.started && now - L.started < LIMITS.settle_min * 60);
@@ -58,7 +92,7 @@
       if (L.out !== null && S.offAbove !== null && L.out >= S.offAbove) return v("info", "trk_off_warm", { out: r1(L.out), off: S.offAbove });
       return v("info", "trk_off");
     }
-    if (L.defrost) return v("info", "trk_defrost");
+    if (L.defrost || L.buhDefrost) return v("info", "trk_defrost");
     if (L.mode === "dhw") return v("info", "trk_dhw");
     if (L.mode === "cooling") return v("info", "trk_cooling");
     if (L.started && m.now - L.started < LIMITS.settle_min * 60) {
@@ -68,10 +102,39 @@
     if (L.target === null || lwt === null) return v("info", "trk_no_target");
     const gap = lwt - L.target, a = Math.abs(gap);
     const p = { gap: r1(gap), abs: r1(a), lwt: r1(lwt), target: r1(L.target), rps: L.rps };
-    if (L.buh) return v("watch", "trk_buh", p);
+    /* #623: below the target is a shortfall only once the water has
+       settled: not while it rises (prod-1: 25 min median, 108 min p90 to
+       reach its plateau), recovers from a defrost or follows a raised
+       target, and not at part speed (the unit holds back on purpose). The
+       verdict reads the last hour of settled heating, never one reading. */
+    const W = L.win || { min: 0, gap: null, rps: null };
+    const speed = W.rps !== null ? W.rps : L.rps;
+    const share = S.rpsMax && speed !== null && speed !== undefined ? speed / S.rpsMax : null;
+    const rising = L.rise !== null && L.rise !== undefined && L.rise >= LIMITS.rise_k10;
+    const raised = (L.stepUp || 0) >= LIMITS.step_up_k;
+    const recover = L.sinceDefrost !== null && L.sinceDefrost !== undefined && L.sinceDefrost < LIMITS.recover_min * 60;
+    const part = share !== null && share < LIMITS.top_share;
+    const enough = W.min >= LIMITS.collect_min && W.gap !== null;
+    Object.assign(p, { rise: r1(L.rise), top: S.rpsMax, step: r1(L.stepUp), pct: share === null ? null : Math.round(share * 100),
+      eta: rising && gap < 0 ? Math.max(5, Math.round((a / L.rise) * 10 / 5) * 5) : null,
+      win: W.min, need: LIMITS.collect_min, rps: speed === null || speed === undefined ? L.rps : Math.round(speed) });
+    if (L.buh) return rising || raised || recover || part || !enough ? v("info", "trk_buh_help", p) : v("watch", "trk_buh", p);
     if (a <= LIMITS.track_ok_k) return v("good", "trk_on", p);
-    if (a <= LIMITS.track_bad_k) return v("watch", gap > 0 ? "trk_above" : "trk_below", p);
-    return v("bad", gap > 0 ? "trk_far_above" : "trk_far_below", p);
+    if (gap < 0 && recover) return v("info", "trk_recover", p);
+    if (gap < 0 && rising) return v("info", "trk_rising", p);
+    if (gap < 0 && raised) return v("info", "trk_raised", p);
+    if (!enough) return v("info", gap < 0 ? "trk_collecting" : "trk_above_wait", p);
+    /* judged on the settled hour: its mean gap */
+    const wg = W.gap, wa = Math.abs(wg);
+    Object.assign(p, { gap: r1(wg), abs: r1(wa) });
+    if (wa <= LIMITS.track_ok_k) return v("good", "trk_on", p);
+    if (wg < 0 && part) return v("info", "trk_held", p);
+    if (wa <= LIMITS.track_bad_k) return v("watch", wg > 0 ? "trk_above" : "trk_below", p);
+    /* far above with a cold room (its hour): the heat does not get out of the
+       water, not a low demand; never "a lower curve helps" (#623) */
+    const rm = L.room1h !== null && L.room1h !== undefined ? L.room1h : L.room;
+    const coldRoom = rm !== null && L.roomSp !== null && rm - L.roomSp < -LIMITS.room_ok_k;
+    return v("bad", wg > 0 ? (coldRoom ? "trk_far_above_cold" : "trk_far_above") : "trk_far_below", p);
   }
 
   /* #466: the installer sets the target ΔT (card option target_dt, default
@@ -127,8 +190,11 @@
     const L = m.live;
     if (L.room === null) return v("info", "r_none", { out: r1(L.out) });
     if (L.roomSp === null) return v("info", "r_no_sp", { room: r1(L.room), out: r1(L.out) });
-    const d = L.room - L.roomSp;
-    const p = { room: r1(L.room), sp: r1(L.roomSp), d: r1(d), abs: r1(Math.abs(d)), out: r1(L.out) };
+    /* #623: judged on the room's last hour when the history has it (an
+       open door or the sun on the sensor is no reason to move the curve) */
+    const room = L.room1h !== null && L.room1h !== undefined ? L.room1h : L.room;
+    const d = room - L.roomSp;
+    const p = { room: r1(room), sp: r1(L.roomSp), d: r1(d), abs: r1(Math.abs(d)), out: r1(L.out) };
     if (d <= -LIMITS.room_bad_k) return v("bad", "r_cold", p);
     if (d < -LIMITS.room_ok_k) return v("watch", "r_cool", p);
     if (d > LIMITS.room_bad_k) return v("watch", "r_warm", p);
@@ -149,8 +215,23 @@
     if (ratio > LIMITS.cop_suspect_ratio) return v("watch", "cop_suspect", p);
     if (ratio >= LIMITS.cop_ok_ratio) return v("good", "cop_ok", p);
     p.pct = Math.abs(p.pct);
+    const why = notJudged(m, L.kw10 !== null ? L.kw10 : L.kw);
+    if (why) return v("info", why === "est" ? "cop_est" : "cop_low_out", p);
     if (ratio >= LIMITS.cop_bad_ratio) return v("watch", "cop_below", p);
     return v("bad", "cop_low", p);
+  }
+
+  /* #569: a COP below the datasheet is shown, not judged, when its
+     electricity is ESPAltherma's estimate (current x 230 V x power factor 1
+     + 100 W: 10-40 % above the real draw at low load) or when the unit runs
+     far below the output the datasheet COP is rated at */
+  function notJudged(m, kw) {
+    if (m.eff.powerEst) return "est";
+    const rated = m.specs.kw;
+    if (kw !== null && kw !== undefined && rated && kw < LIMITS.low_output_share * rated) {
+      return "low_out";
+    }
+    return null;
   }
 
   function liquid(m) {
@@ -173,6 +254,8 @@
     p.pct = Math.round((ratio - 1) * 100);
     if (ratio >= LIMITS.cop_ok_ratio) return v("good", "td_ok", p);
     p.pct = Math.abs(p.pct);
+    const why = notJudged(m, P.data.mean(w.map((s) => s.kw)));
+    if (why) return v("info", why === "est" ? "td_est" : "td_low_out", p);
     if (ratio >= LIMITS.cop_bad_ratio) return v("watch", "td_below", p);
     return v("bad", "td_low", p);
   }
@@ -180,13 +263,17 @@
   function events(m) {
     const T = m.today, S = m.specs;
     const share = T.runtime_s > 0 && T.defrost_s !== null ? (T.defrost_s / T.runtime_s) * 100 : null;
-    const p = { n: T.defrosts || 0, pct: share === null ? null : Math.round(share), buh: T.buh_s === null ? 0 : Math.round(T.buh_s / 60), below: S.defrostBelow };
+    /* BUH during a defrost and its recovery protects the water: part of a
+       normal defrost, never a reason to act (only the rest is) */
+    const out = T.buhOut === null || T.buhOut === undefined ? T.buh_s : T.buhOut;
+    const p = { n: T.defrosts || 0, pct: share === null ? null : Math.round(share), buh: out === null ? 0 : Math.round(out / 60),
+      buhd: T.buhDefrost ? Math.round(T.buhDefrost / 60) : 0, below: S.defrostBelow };
     /* no data for today at all (sensors unknown, or none found): no verdict */
     if (T.defrosts === null && T.defrost_s === null && T.buh_s === null && T.runtime_s === null) return v("info", "ev_none", p);
     if (share !== null && share > LIMITS.defrost_bad_pct) return v("bad", "ev_defrost_bad", p);
     if (p.buh > 0) return v("watch", "ev_buh", p);
     if (share !== null && share > LIMITS.defrost_watch_pct) return v("watch", "ev_defrost_watch", p);
-    return v("good", p.n ? "ev_ok_defrost" : "ev_ok", p);
+    return v("good", p.n ? (p.buhd > 0 ? "ev_ok_defrost_buh" : "ev_ok_defrost") : "ev_ok", p);
   }
 
   function cycles(m) {
@@ -203,6 +290,8 @@
     const p = { pct: r1(E.vsSheet), norm: r1(E.norm), nom: m.specs.nomCop };
     if (E.vsSheet === null) return v("info", "sh_none", p);
     if (E.band === "on_spec") return v("good", "sh_ok", p);
+    if (E.band === "power_estimated") return v("info", "sh_est", p);   /* #569 */
+    if (E.band === "low_output") return v("info", "sh_low_out", p);
     if (E.band === "below_spec") return v("watch", "sh_below", p);
     return v("bad", "sh_low", p);
   }
@@ -238,12 +327,18 @@
     return v("good", "cv_ok", p);
   }
 
-  function curveLive(m) {
+  /* #623: the tracker says the water is still on its way (warming up,
+     back from a defrost, a raised target, held back at part speed): a
+     point below the curve is the same moment, not a curve too low */
+  const WAITING = ["trk_rising", "trk_recover", "trk_raised", "trk_held", "trk_buh_help", "trk_collecting"];
+
+  function curveLive(m, trk) {
     const L = m.live, f = m.curve.fit;
     if (!f || !heatingSteady(L, m.now) || L.lwt === null || L.out === null) return v("info", "cl_none");
     const exp = f.a + f.b * L.out, d = L.lwt - exp;
     const p = { d: r1(d), abs: r1(Math.abs(d)), exp: r1(exp), lwt: r1(L.lwt), out: r1(L.out) };
     if (Math.abs(d) <= LIMITS.curve_dev_k) return v("good", "cl_ok", p);
+    if (d < 0 && trk && WAITING.includes(trk.k)) return v("info", "cl_below_wait", p);
     return v("watch", d > 0 ? "cl_above" : "cl_below", p);
   }
 
@@ -299,12 +394,13 @@
 
   /* all verdicts, grouped per tab */
   function assess(m) {
+    const trk = tracker(m);
     const a = {
-      tracker: tracker(m), water: water(m), compressor: compressor(m), hydraulics: hydraulics(m),
+      tracker: trk, water: water(m), compressor: compressor(m), hydraulics: hydraulics(m),
       comfort: comfort(m), cop: copLive(m), liquid: liquid(m),
       todayCop: todayCop(m), events: events(m), cycles: cycles(m),
       sheet: sheet(m), spf: spf(m), trend: trend(m),
-      curveFit: curveFit(m), curveLive: curveLive(m), carnot: carnotV(m), balance: balance(m),
+      curveFit: curveFit(m), curveLive: curveLive(m, trk), carnot: carnotV(m), balance: balance(m),
       advice: advice(m),
     };
     a.tabs = {
@@ -337,6 +433,6 @@
     return a;
   }
 
-  Object.assign(P, { assess: { LIMITS, RANK, assess, worst, heatingSteady, dtLimits } });
+  Object.assign(P, { assess: { LIMITS, RANK, assess, worst, heatingSteady, dtLimits, settledWindow } });
   if (window.__dcmEffBoot) window.__dcmEffBoot();
 })();

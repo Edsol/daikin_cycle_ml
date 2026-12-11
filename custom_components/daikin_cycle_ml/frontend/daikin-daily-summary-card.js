@@ -3,7 +3,7 @@
  *
  *   type: custom:daikin-daily-summary-card
  *
- * Served by the integration itself: no HACS frontend cards needed
+ * Served by the integration itself: no Marketplace frontend cards needed
  * (no button-card, stack-in-card, card-mod). Loaded automatically on
  * every dashboard once the integration is set up.
  *
@@ -57,41 +57,53 @@
    * Diagnostics for a bug report straight from the card: the same file as
    * Home Assistant's "Download diagnostics", without the list of every other
    * custom integration Home Assistant adds (custom_components,
-   * integration_manifest, setup_times). Download, or copy to paste. */
+   * integration_manifest, setup_times). Download, or copy to paste.
+   * #572: named daikin_cycle_ml_diagnostics_<date>_<time>.json; the Android
+   * app names a blob: download after its random id, so there the file goes
+   * through the app's own handleBlob message, which keeps the name. */
   const DCM_DIAG_T = {
-    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…",
-      saved: "Saved: daikin_cycle_ml_diagnostics.json", copied: "Copied: paste it into your issue",
+    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…", saved: "Saved: {name}", copied: "Copied: paste it into your issue",
       no_entry: "No Daikin Cycle ML entry found for this card.", failed: "Not available: {msg}" },
-    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…",
-      saved: "Opgeslagen: daikin_cycle_ml_diagnostics.json", copied: "Gekopieerd: plak het in je issue",
+    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…", saved: "Opgeslagen: {name}", copied: "Gekopieerd: plak het in je issue",
       no_entry: "Geen Daikin Cycle ML-installatie gevonden voor deze kaart.", failed: "Niet beschikbaar: {msg}" },
-    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…",
-      saved: "Enregistré : daikin_cycle_ml_diagnostics.json", copied: "Copié : collez-le dans votre issue",
+    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…", saved: "Enregistré : {name}", copied: "Copié : collez-le dans votre issue",
       no_entry: "Aucune installation Daikin Cycle ML trouvée pour cette carte.", failed: "Indisponible : {msg}" },
+    it: { label: "Diagnostica per una segnalazione di bug", save: "Scarica", copy: "Copia", busy: "Raccolta…", saved: "Salvato: {name}", copied: "Copiato: incollalo nella tua issue",
+      no_entry: "Nessuna installazione di Daikin Cycle ML trovata per questa scheda.", failed: "Non disponibile: {msg}" },
   };
   const DCM_DIAG_DROP = ["custom_components", "integration_manifest", "setup_times"];
   function dcmDiagEntry(hass, ids) {
     for (const id of Object.values(ids || {})) {
       const e = id && hass && hass.entities && hass.entities[id];
       const d = e && e.device_id && hass.devices && hass.devices[e.device_id];
+      if (d && typeof d.config_entry_id === "string" && d.config_entry_id) return d.config_entry_id;   /* HA 2026.8+ (config_entries removed in 2027.8) */
       if (d && Array.isArray(d.config_entries) && d.config_entries.length) return d.config_entries[0];
     }
     return null;
   }
-  function dcmDiagText(raw) {
-    const out = Object.assign({}, raw);
-    for (const k of DCM_DIAG_DROP) delete out[k];
-    return JSON.stringify(out, null, 2);
+  const dcmDiagText = (raw) => JSON.stringify(Object.fromEntries(Object.entries(raw).filter(([k]) => !DCM_DIAG_DROP.includes(k))), null, 2);
+  const dcmDiagName = (ms, d = new Date(ms), p = (n) => String(n).padStart(2, "0")) =>
+    `daikin_cycle_ml_diagnostics_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.json`;
+  function dcmDiagAndroid(text, name) {
+    const v2 = window.externalAppV2, v1 = window.externalApp;
+    if (!(v2 && v2.postMessage) && !(v1 && v1.externalBus)) return false;
+    const bytes = new TextEncoder().encode(text); let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const payload = { type: "handleBlob", data: "data:application/json;base64," + btoa(bin), filename: name };
+    if (v2 && v2.postMessage) v2.postMessage(JSON.stringify({ type: "externalBus", payload })); else v1.externalBus(JSON.stringify(payload));
+    return true;
   }
   async function dcmDiagRun(hass, entryId, how) {
     const text = dcmDiagText(await hass.callApi("GET", "diagnostics/config_entry/" + entryId));
-    if (how === "copy") { await navigator.clipboard.writeText(text); return "copied"; }
+    if (how === "copy") { await navigator.clipboard.writeText(text); return { key: "copied" }; }
+    const name = dcmDiagName(Date.now());
+    if (dcmDiagAndroid(text, name)) return { key: "saved", name };
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "daikin_cycle_ml_diagnostics.json";
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return "saved";
+    return { key: "saved", name };
   }
   function dcmDiagHtml(t, msg) {
     const b = "font:inherit;font-size:12px;min-height:32px;padding:4px 12px;border-radius:8px;cursor:pointer;"
@@ -116,7 +128,8 @@
       if (!entry) { msg = t.no_entry; draw(); return; }
       msg = t.busy; draw();
       try {
-        msg = t[await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"))];
+        const done = await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"));
+        msg = t[done.key].replace("{name}", done.name || "");
       } catch (err) {
         msg = t.failed.replace("{msg}", (err && (err.message || (err.body && err.body.message))) || String(err));
       }
@@ -126,32 +139,32 @@
   }
   /* DCM-DIAG:END */
 
-  const CARD_VERSION = "1.2.0";
+  const CARD_VERSION = "1.5.1";
   const TAG = "daikin-daily-summary-card";
   const EDITOR_TAG = "daikin-daily-summary-card-editor";
   const DOMAIN = "daikin_cycle_ml";
   const TABS = ["today", "overview", "quality", "cycles", "duration", "events"];
   const WINDOWS = [7, 15, 30];
   const MODES = ["heating", "dhw", "cooling"];
-  const LANGS = ["en", "nl", "fr"];
+  const LANGS = ["en", "nl", "fr", "it"];
 
   /* role -> object-id suffixes in en / nl / fr (fallback when the entity
      registry is not available). Generated from translations/*.json and
      checked by tests/test_daily_summary_native_card.py. */
   const SUFFIX = {
-    daily_summary_recent: ["daily_summary_recent", "recent_dagoverzicht", "resume_des_derniers_jours"],
-    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac"],
-    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle"],
-    current_cycle: ["current_cycle", "huidige_cyclus", "cycle_en_cours"],
-    last_cycle: ["last_cycle", "laatste_cyclus", "dernier_cycle"],
-    quality_today: ["quality_today", "kwaliteit_vandaag", "qualite_du_jour"],
-    cycles_today: ["cycles_today", "cycli_vandaag", "cycles_aujourd_hui"],
-    compressor_starts_today: ["compressor_starts_today", "compressorstarts_vandaag", "demarrages_compresseur_aujourd_hui"],
-    runtime_compressor_today: ["runtime_compressor_today", "compressorbedrijfstijd_vandaag", "marche_compresseur_aujourd_hui"],
-    cop_combined_today: ["cop_combined_today", "cop_gecombineerd_vandaag", "cop_global_du_jour"],
-    alerts_today: ["alerts_today", "alerts_vandaag", "alertes_aujourd_hui"],
-    runtime_buh_today: ["runtime_buh_today", "buh_bedrijfstijd_vandaag", "marche_appoint_aujourd_hui"],
-    defrost_count_today: ["defrost_count_today", "ontdooiingen_vandaag", "degivrages_aujourd_hui"],
+    daily_summary_recent: ["daily_summary_recent", "recent_dagoverzicht", "resume_des_derniers_jours", "riepilogo_giornaliero_recente"],
+    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac", "specifiche_pdc"],
+    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle", "stato_ciclo"],
+    current_cycle: ["current_cycle", "huidige_cyclus", "cycle_en_cours", "ciclo_attuale"],
+    last_cycle: ["last_cycle", "laatste_cyclus", "dernier_cycle", "ultimo_ciclo"],
+    quality_today: ["quality_today", "kwaliteit_vandaag", "qualite_du_jour", "qualita_oggi"],
+    cycles_today: ["cycles_today", "cycli_vandaag", "cycles_aujourd_hui", "cicli_oggi"],
+    compressor_starts_today: ["compressor_starts_today", "compressorstarts_vandaag", "demarrages_compresseur_aujourd_hui", "avvii_compressore_oggi"],
+    runtime_compressor_today: ["runtime_compressor_today", "compressorbedrijfstijd_vandaag", "marche_compresseur_aujourd_hui", "ore_compressore_oggi"],
+    cop_combined_today: ["cop_combined_today", "cop_gecombineerd_vandaag", "cop_global_du_jour", "cop_combinato_oggi"],
+    alerts_today: ["alerts_today", "alerts_vandaag", "alertes_aujourd_hui", "avvisi_oggi"],
+    runtime_buh_today: ["runtime_buh_today", "buh_bedrijfstijd_vandaag", "marche_appoint_aujourd_hui", "ore_buh_oggi"],
+    defrost_count_today: ["defrost_count_today", "ontdooiingen_vandaag", "degivrages_aujourd_hui", "conteggio_sbrinamenti_oggi"],
   };
   const REQUIRED_ROLES = ["daily_summary_recent"];
 
@@ -188,8 +201,8 @@
       duration_chart: "Runtime per day", events_chart: "Events per day",
       good: "Good ≥70", mid: "Mid 40–70", low: "Low <40", avg: "average",
       tap_day: "Tap a day for details", close: "Close",
-      day_open: "includes the run still going",
-      h_quality: "Quality = average score of the cycles that started that day (0–100). The average counts every cycle once.",
+      day_open: "includes the run still going", carried: "run from an earlier day",
+      h_quality: "Quality = average score of the cycles that started that day (0–100). The average counts every cycle once. A day covered only by a run that started earlier shows that run's score as an open point, outside the average.",
       h_cycles: "A cycle is one continuous compressor run. Many short cycles cost efficiency and wear.",
       h_duration: "Runtime per day split per mode. Runs crossing midnight count on both days.",
       h_events: "Backup-heater minutes and defrosts per day. Few is good.",
@@ -220,8 +233,8 @@
       duration_chart: "Bedrijfstijd per dag", events_chart: "Events per dag",
       good: "Goed ≥70", mid: "Matig 40–70", low: "Laag <40", avg: "gemiddelde",
       tap_day: "Tik op een dag voor details", close: "Sluiten",
-      day_open: "inclusief de lopende run",
-      h_quality: "Kwaliteit = gemiddelde score van de cycli die die dag startten (0–100). Het gemiddelde telt elke cyclus één keer.",
+      day_open: "inclusief de lopende run", carried: "run van een eerdere dag",
+      h_quality: "Kwaliteit = gemiddelde score van de cycli die die dag startten (0–100). Het gemiddelde telt elke cyclus één keer. Een dag met alleen een run die eerder startte toont de score van die run als open punt, buiten het gemiddelde.",
       h_cycles: "Een cyclus is één ononderbroken compressorrun. Veel korte cycli kosten rendement en slijtage.",
       h_duration: "Bedrijfstijd per dag per modus. Runs over middernacht tellen op beide dagen.",
       h_events: "Minuten backup heater en ontdooiingen per dag. Weinig is goed.",
@@ -252,14 +265,46 @@
       duration_chart: "Marche par jour", events_chart: "Événements par jour",
       good: "Bon ≥70", mid: "Moyen 40–70", low: "Faible <40", avg: "moyenne",
       tap_day: "Toucher un jour pour le détail", close: "Fermer",
-      day_open: "cycle en cours compris",
-      h_quality: "Qualité = score moyen des cycles démarrés ce jour-là (0–100). La moyenne compte chaque cycle une fois.",
+      day_open: "cycle en cours compris", carried: "cycle d'un jour précédent",
+      h_quality: "Qualité = score moyen des cycles démarrés ce jour-là (0–100). La moyenne compte chaque cycle une fois. Un jour couvert seulement par un cycle démarré plus tôt montre le score de ce cycle en point ouvert, hors moyenne.",
       h_cycles: "Un cycle est une marche continue du compresseur. Beaucoup de cycles courts coûtent rendement et usure.",
       h_duration: "Marche par jour et par mode. Un cycle à cheval sur minuit compte sur les deux jours.",
       h_events: "Minutes d'appoint et dégivrages par jour. Peu, c'est bien.",
       h_today: "Valeurs du jour en direct. La journée repart à minuit.",
       sev_info: "info", sev_warning: "avertissement", sev_critical: "critique",
       ago: "plus tôt", today: "aujourd'hui", yesterday: "hier", show_all: "Tout afficher", show_less: "Afficher moins",
+    },
+    it: {
+      title: "Riepilogo giornaliero", subtitle: "Cicli · durata · qualità · eventi",
+      tab_today: "Oggi", tab_overview: "Panoramica", tab_quality: "Qualità",
+      tab_cycles: "Cicli", tab_duration: "Durata", tab_events: "Eventi",
+      days: "giorni", d: "g", heating: "Riscaldamento", dhw: "Acqua calda", cooling: "Raffrescamento",
+      running: "In funzione", idle: "Compressore spento", since: "da", run_for: "in funzione da",
+      live_score: "Punteggio live", cycles_today: "Cicli di oggi", starts_today: "Avvii di oggi",
+      runtime_today: "Funzionamento oggi", cop_today: "COP di oggi", quality_today: "Qualità di oggi",
+      buh_today: "Resistenza ausiliaria", defrost_today: "Sbrinamenti",
+      alerts_today: "Avvisi di oggi", no_alerts: "Nessun avviso oggi",
+      first_run: "Il primo ciclo è ancora in corso. La qualità e i valori per ciclo compaiono quando termina.",
+      no_data: "Ancora nessun dato giornaliero. I valori compaiono dopo la prima giornata completa.",
+      not_found: "Entità di Daikin Cycle ML non trovate. L'integrazione è configurata?",
+      quality: "Qualità", avg_quality: "Qualità media", cycles: "Cicli", runtime: "Funzionamento",
+      avg_run: "Ciclo medio", longest: "Ciclo più lungo", best_day: "Giorno migliore", worst_day: "Giorno peggiore",
+      mode_split: "Funzionamento per modalità", trends: "Tendenze", per_day: "al giorno",
+      good_days: "Giorni buoni", mid_days: "Giorni medi", low_days: "Giorni scarsi",
+      total: "Totale", avg_day: "Media/giorno", max_day: "Giorno max",
+      buh_min: "Resistenza ausiliaria (min)", defrost_events: "Sbrinamenti", per_cycle: "per ciclo",
+      quality_chart: "Qualità per giorno", cycles_chart: "Cicli per giorno",
+      duration_chart: "Funzionamento per giorno", events_chart: "Eventi per giorno",
+      good: "Buono ≥70", mid: "Medio 40–70", low: "Scarso <40", avg: "media",
+      tap_day: "Tocca un giorno per i dettagli", close: "Chiudi",
+      day_open: "compreso il ciclo in corso", carried: "ciclo di un giorno precedente",
+      h_quality: "Qualità = punteggio medio dei cicli avviati quel giorno (0–100). La media conta ogni ciclo una volta. Un giorno coperto solo da un ciclo iniziato prima mostra il punteggio di quel ciclo come punto vuoto, fuori dalla media.",
+      h_cycles: "Un ciclo è un funzionamento continuo del compressore. Molti cicli brevi costano efficienza e usura.",
+      h_duration: "Funzionamento per giorno e per modalità. I cicli a cavallo della mezzanotte contano su entrambi i giorni.",
+      h_events: "Minuti di resistenza ausiliaria e sbrinamenti per giorno. Pochi è bene.",
+      h_today: "Valori di oggi in tempo reale. La giornata riparte a mezzanotte.",
+      sev_info: "info", sev_warning: "avviso", sev_critical: "critico",
+      ago: "fa", today: "oggi", yesterday: "ieri", show_all: "Mostra tutto", show_less: "Mostra meno",
     },
   };
 
@@ -334,7 +379,7 @@
       if (!r || !r.day) continue;
       const d = by[r.day] || (by[r.day] = {
         day: r.day, cycles: 0, runs: 0, dur_min: 0, dur_max: 0,
-        q_sum: 0, q_w: 0, quality: null, buh: 0, defrost: 0,
+        q_sum: 0, q_w: 0, quality: null, q_run: null, buh: 0, defrost: 0,
         buh_min: null, defrost_events: null,
         modes: { heating: null, dhw: null, cooling: null },
       });
@@ -346,11 +391,15 @@
       d.buh += num(r.buh) || 0; d.defrost += num(r.defrost) || 0;
       const q = num(r.quality_avg);
       if (q !== null) { const w = Math.max(1, cyc); d.q_sum += q * w; d.q_w += w; }
+      /* #648: a day only a run from an earlier day covered: that run's score */
+      const qr = num(r.quality_run);
+      if (qr !== null && (d.q_run === null || qr < d.q_run)) d.q_run = qr;
       const m = MODES.includes(r.mode) ? r.mode : null;
       if (m) d.modes[m] = { cycles: cyc, runs, dur_min: dur, quality: q, dur_max: num(r.dur_max) || 0 };
     }
     return Object.values(by).map((d) => {
       d.quality = d.q_w > 0 ? d.q_sum / d.q_w : null;
+      if (d.quality !== null) d.q_run = null;
       d.avg_run = d.runs > 0 ? d.dur_min / d.runs : null;
       const e = ev[d.day];
       if (e) {
@@ -512,7 +561,7 @@
 
   function qualityChart(days, avg, f, sel) {
     const h = chartH(170);
-    const qs = days.map((d) => d.quality).filter((q) => q !== null);
+    const qs = days.map((d) => (d.quality !== null ? d.quality : d.q_run)).filter((q) => q !== null);
     const lo = qs.length && Math.min(...qs) >= 70 ? 50 : qs.length && Math.min(...qs) >= 40 ? 20 : 0;
     const base = chartFrame(h, 100 - lo, [], String);
     const fr = Object.assign({}, base, { y: (v) => base.y(Math.max(0, v - lo)) });
@@ -522,13 +571,18 @@
     const band = (a, b, col) => `<rect x="${fr.left}" y="${fr.y(b)}" width="${fr.right - fr.left}" height="${fr.y(a) - fr.y(b)}" fill="${col}" opacity="0.08"/>`;
     let s = band(70, 100, C.good) + (lo < 70 ? band(Math.max(lo, 40), 70, C.mid) : "") + (lo < 40 ? band(lo, 40, C.low) : "");
     const pts = [];
-    days.forEach((d, i) => { if (d.quality !== null) pts.push({ d, x: fr.left + ax.slot * (i + 0.5), y: fr.y(d.quality) }); });
+    days.forEach((d, i) => {
+      const q = d.quality !== null ? d.quality : d.q_run;
+      if (q !== null) pts.push({ d, q, run: d.quality === null, x: fr.left + ax.slot * (i + 0.5), y: fr.y(q) });
+    });
     if (avg !== null) s += `<line x1="${fr.left}" x2="${fr.right}" y1="${fr.y(avg)}" y2="${fr.y(avg)}" class="avgline"/>`;
     if (pts.length > 1) s += `<polyline points="${pts.map((p) => p.x + "," + p.y).join(" ")}" class="qline"/>`;
     pts.forEach((p, i) => {
       const last = i === pts.length - 1;
-      s += `<circle cx="${p.x}" cy="${p.y}" r="${last ? 5 : 4}" fill="var(--card-background-color, #fff)" stroke="${qColor(p.d.quality)}" stroke-width="2.5"/>`;
-      if (days.length <= 15) s += `<text x="${p.x}" y="${p.y - 8}" class="val" text-anchor="middle" fill="${qColor(p.d.quality)}">${esc(f.n0(p.d.quality))}</text>`;
+      s += p.run
+        ? `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="none" stroke="${qColor(p.q)}" stroke-width="1.5" stroke-dasharray="2 2" opacity="0.8"/>`
+        : `<circle cx="${p.x}" cy="${p.y}" r="${last ? 5 : 4}" fill="var(--card-background-color, #fff)" stroke="${qColor(p.q)}" stroke-width="2.5"/>`;
+      if (days.length <= 15 && !p.run) s += `<text x="${p.x}" y="${p.y - 8}" class="val" text-anchor="middle" fill="${qColor(p.q)}">${esc(f.n0(p.q))}</text>`;
     });
     days.forEach((d, i) => {
       s += `<rect x="${fr.left + ax.slot * i}" y="${fr.top}" width="${ax.slot}" height="${fr.bottom - fr.top}" class="hit${sel === d.day ? " on" : ""}" data-day="${esc(d.day)}"/>`;
@@ -632,7 +686,9 @@
     return `<div class="detail" role="dialog"><div class="dh"><b>${esc(f.wd(d.day))} ${esc(f.dm(d.day))}</b>`
       + `<button class="x" data-act="close" aria-label="${esc(t.close)}">✕</button></div>`
       + `<div class="tiles">`
-      + tile(t.quality, d.quality === null ? "—" : f.n0(d.quality), qColor(d.quality))
+      + (d.quality === null && d.q_run !== null
+        ? tile(t.quality, f.n0(d.q_run), qColor(d.q_run), t.carried)
+        : tile(t.quality, d.quality === null ? "—" : f.n0(d.quality), qColor(d.quality)))
       + tile(t.cycles, f.n0(d.cycles))
       + tile(t.runtime, f.dur(d.dur_min))
       + tile(t.avg_run, f.dur(d.avg_run), null, open ? t.day_open : "")
@@ -716,7 +772,8 @@
   function renderQuality(days, ps, t, f, ui) {
     return `<div class="sect">${esc(t.quality_chart)} <span class="muted">· ${esc(t.avg)} ${esc(ps.quality === null ? "—" : f.n0(ps.quality))}</span></div>`
       + qualityChart(days, ps.quality, f, ui.day)
-      + legend([{ c: C.good, l: t.good }, { c: C.mid, l: t.mid }, { c: C.low, l: t.low }, { c: C.avg, l: t.avg }])
+      + legend([{ c: C.good, l: t.good }, { c: C.mid, l: t.mid }, { c: C.low, l: t.low }, { c: C.avg, l: t.avg }]
+        .concat(days.some((d) => d.q_run !== null) ? [{ c: "transparent", l: "◌ " + t.carried }] : []))
       + `<div class="tiles">`
       + tile(t.avg_quality, ps.quality === null ? "—" : f.n0(ps.quality), qColor(ps.quality))
       + tile(t.good_days, f.n0(ps.good), C.good) + tile(t.mid_days, f.n0(ps.mid), C.mid) + tile(t.low_days, f.n0(ps.low), C.low)
@@ -949,6 +1006,9 @@
         const diagBox = document.createElement("div");
         this.shadowRoot.querySelector("ha-card").appendChild(diagBox);
         this._diagDraw = dcmDiag(this, diagBox, () => this._diagInfo || { lang: "en", ids: {} });
+        this._diagBox = diagBox;
+        /* #588: the Setup tab (dcm-setup.js) mounts on the next redraw once loaded */
+        if (window.addEventListener) window.addEventListener("dcm-setup-ready", () => { this._sig = null; this._draw(); }, { once: true });
         this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
         this.shadowRoot.addEventListener("keydown", (ev) => {
           if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.getAttribute && ev.target.getAttribute("role") === "button") {
@@ -964,6 +1024,11 @@
     dcmPatch(root, render(m, this._config, this._ui));
     this._diagInfo = { lang: m.lang, ids: resolveEntities(this._hass, this._config) };
     this._diagDraw();
+    if (!this._setup && window.DcmSetup) {
+      this._setup = window.DcmSetup.mount(this, { card: "daily_summary", version: CARD_VERSION, host: this.shadowRoot.querySelector("ha-card"),
+        root, diagBox: this._diagBox, info: () => this._diagInfo, entry: dcmDiagEntry });
+    }
+    if (this._setup) this._setup.draw();
     }
 
     _onClick(ev) {
@@ -1011,7 +1076,7 @@
         { name: "default_tab", selector: { select: { mode: "dropdown", options: TABS.map((k) => opt(k, I18N.en["tab_" + k])) } } },
         { name: "window", selector: { select: { mode: "dropdown", options: WINDOWS.map((w) => opt(String(w), w + " days")) } } },
         { name: "tabs", selector: { select: { multiple: true, options: TABS.map((k) => opt(k, I18N.en["tab_" + k])) } } },
-        { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français")] } } },
+        { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français"), opt("it", "Italiano")] } } },
         { name: "show_help", selector: { boolean: {} } },
       ];
     }

@@ -68,9 +68,12 @@ each run); those days are marked *rebuilt from history*.
 | Outdoor sensor | A sensor in the shade, used instead of the unit's own outdoor sensor (sun on the unit and defrosts bias that one) |
 | Room temperature from | *Automatic*: the room sensor from the setup, else the unit's or P1/P2 thermostat's own reading. *Room sensor only*, *Heat pump / thermostat only*, or *Mean of both* (the average of the two when they are within 3 K: two rooms say more about the whole house) |
 
-The same fields can be edited on the Building card (Profile tab) or with the
-service `daikin_cycle_ml.set_home_profile` ([§ 11](#11-services)). Saving
-reloads the integration, as saving Configure does.
+The same fields can be edited on the Building card (Profile tab, the same
+fields in the same order, under the headings Home, Heating, Design and
+installer, Sensors and forecast) or with the service
+`daikin_cycle_ml.set_home_profile` ([§ 11](#11-services)). Saving reloads
+the integration, as saving Configure does, and the tab then shows the saved
+values (#571).
 
 The room sensor itself is chosen in the setup (Configure → Device → *Indoor
 temperature sensor*). A sensor in the main living space works best.
@@ -89,7 +92,11 @@ temperature sensor*). A sensor in the main living space works best.
 
 gives UA (the slope, W/K), the internal gains (W) and the sun gain. Recent
 days weigh more (60-day half-life), so the value follows insulation work.
-The sun term is only fitted when the sun varies enough between the days.
+The sun term is only fitted on days with a measured sun: at least 7 of
+them, varying enough between the days. Days rebuilt from history have no
+sun value and take the mean of the measured days, so they never steer the
+sun gain; a negative sun gain (the sun cannot cool the house) drops the
+term.
 The fit uses the last 120 days.
 
 **A day counts when:**
@@ -97,7 +104,7 @@ The fit uses the last 120 days.
 | Check | Why |
 |---|---|
 | Heat measured for at least 90 % of the day (hot-water time and a stopped pump count as measured: the house gets no heat then; a day rebuilt from history counts when 90 % of its heating runtime was measured) | A partly measured day under-counts the heat |
-| Room drifted at most 0.5 K | Otherwise the floor stored or gave back heat |
+| Room drifted at most 0.5 K; with underfloor heating and a floor area in the home profile, at most 2 K, and the heat the screed stored or gave back (screed capacity × drift) is taken off the day's heat | A changing room temperature means heat went into or came out of the floor |
 | Defrost at most 10 % of the day | Long defrosts disturb the measurement |
 | Room − outdoor at least 3 K, and heat > 0 | On mild days the gains dominate |
 
@@ -113,13 +120,26 @@ daily fit (`ua_night_w_k`). When the two agree, you can trust the value.
 **Uncertainty.** `sigma_w_k` is the standard error of UA. It shrinks with
 more days and a wider outdoor range: a few frost days help a lot.
 
+**Every day against the fit.** Once the heat loss is published, each
+finished day gets its own heat loss, the heat the house should have needed
+and the electricity the heat pump should have used, next to the actual, plus
+a forecast made only from the day before. Week, month, year, season and any
+date range add them up. See [Reports: expected against actual](REPORTS.md#11-expected-against-actual).
+
 ## 5. When a value appears
 
 The heat loss is published once:
 
 - there are at least **14 valid days**;
 - the outdoor temperature varied by at least **6 K** between them;
-- the line explains the data (**r² ≥ 0.4**).
+- the line explains the data (**r² ≥ 0.4**), or the heat loss itself is
+  known within 5 % while single days scatter around the line (a floor
+  that stores heat, a fixed flow temperature that overheats mild days):
+  the attribute `scatter` is then true.
+
+Internal gains cannot be negative. When the free fit gives negative gains
+(the house got more heat on mild days than the line says, typical of a
+flat curve) the line is fitted through zero and `gains_clamped` is true.
 
 Until then the sensor `building_heat_loss` is *unknown*, the provisional
 value is in its attribute `ua_w_k_learning`, the card shows *Learning: n of
@@ -216,13 +236,15 @@ Add it with **Edit dashboard → + Add card → Daikin Cycle ML · Building**, o
 
 | Tab | Shows |
 |---|---|
+| Live | A cross-section of the house as it runs now: the water from the outdoor unit to your heat emitters (underfloor loops, radiators, fan coils, a mix, or two storeys), heat leaving through roof and walls, the floor battery, solar panels and a night sky. Every part, tile and bar opens an explanation with your live numbers |
 | Overview | Heat loss, peak load, W/m² with the class, heat per degree day, degree days today; the installer comparison |
 | Thermal battery | The house with the room and outdoor temperature and the floor as a battery; the heat balance; how long the floor keeps the room warm; the turnover point and heating limit; the state |
 | Heat loss | Every valid day as a dot with the fitted line (newest orange, rebuilt days as rings, days measured less than 95 % paler); the fit; the steady-night check; the days left out and why |
 | Degree days | Today, yesterday, the season; kWh per degree day over 7 / 30 days, the season and the same period last season |
 | Profile | The home profile as a form: change a field and press *Save* (needs an administrator) |
 
-Options: `default_tab`, `title`, `language`, `device_id`. More in the
+Options: `default_tab`, `title`, `language`, `device_id`, and for the Live tab
+`emitters`, `upstairs`, `pv_entity`, `boiler`, `night`. More in the
 [card's README](../dashboard/cards/daikin-building-card/README.md). The
 Performance card shows one line from the same data: what the house needs at
 today's outdoor temperature next to what the heat pump gives.
@@ -236,6 +258,7 @@ today's outdoor temperature next to what the heat pump gives.
 | `building_specific_load` | W/m² | `class`, `floor_area_m2` |
 | `building_heat_balance` | kW | `mode`, `heat_pump_kw`, `house_loss_kw`, `stored_kwh`, `capacity_kwh`, `level_pct`, `keeps_warm_min`, `turnover_c`, `heating_limit_c`, `settled` |
 | `degree_days_today` | DD | `today_all`, `yesterday`, `season_dd`, `season_since` |
+| `heat_forecast` | kWh today (expected) | `expected_so_far_kwh`, `actual_so_far_kwh`, `delta_kwh`, `delta_pct`, `today_heat_kwh`, `tomorrow_el_kwh`, `tomorrow_cop`, `forecast_error_pct`, `confidence`, `hourly` (not recorded); see [Reports](REPORTS.md#12-the-heat-forecast-sensor) |
 | `heat_per_degree_day` | kWh/DD | `week`, `month`, `season`, `last_season` |
 
 The heat loss is refitted every night after the reports are built, at
@@ -256,7 +279,9 @@ left out keep their value; `null` clears one.
       room_source: combined
 
 **`daikin_cycle_ml.recompute_building`**: fill days that still miss
-building values from the history kept, and refit the heat loss now. Returns
+building values from the history kept, and refit the heat loss now. When
+days changed, their expected-against-actual blocks are judged again (#583).
+Returns
 `rebuilt_days`, `valid_days`, `published`, `ua_w_k`, `reason` and
 `ua_night_w_k`.
 

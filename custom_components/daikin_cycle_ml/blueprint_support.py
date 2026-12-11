@@ -1,0 +1,416 @@
+"""#574: what the official blueprints read and the notify service they call.
+
+The blueprints under ``blueprints/automation/daikin_cycle_ml/`` find this
+integration on their own: the ``cycle_state`` sensor carries
+
+- ``entity_map``: every Daikin Cycle ML entity by its key (the translation
+  key), so a blueprint finds ``heating_curve_advice`` in any language;
+- ``controls``: the control entities found on this Home Assistant (Daikin
+  Onecta, the P1/P2 MQTT bridge, ESPAltherma v2 control numbers), each with
+  the backend it belongs to;
+- ``automation``: small live values the guards need (outdoor and room
+  temperature, the learned turnover point, safe_to_adjust, learning).
+
+``daikin_cycle_ml.notify`` sends a blueprint's message the way the
+integration sends its alerts: to the notify target chosen in Configure
+(entity or legacy service), with quiet hours, else as a persistent
+notification.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections.abc import Mapping
+from functools import partial
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+
+from .const import (
+    ATTR_DEFROST_OPERATION,
+    CONF_HEATING_SYSTEM,
+    CONF_LWT_TRIM_FORECAST,
+    CONF_P1P2_PREFIX,
+    CONF_SCREED_CM,
+    CONF_SOURCE_TYPE,
+    DOMAIN,
+    MODE_HEATING,
+    SOURCE_TYPE_P1P2,
+)
+from .engine import lwt_trim_forecast as _lwt_trim
+from .engine import p1p2_writes as _p1p2_writes
+
+_LOGGER = logging.getLogger(__name__)
+
+SERVICE_NOTIFY = "notify"
+ATTR_MESSAGE = "message"
+ATTR_TITLE = "title"
+ATTR_ENTRY_ID = "entry_id"
+ATTR_QUIET = "respect_quiet_hours"
+ATTR_PERSISTENT = "persistent"
+
+SAFE_RUN_MIN = 15.0          # a run settles (flow, ΔT) before a trim is judged
+CONTROLS_TTL_S = 300.0       # the registry scan is cached this long
+OFFSET_RANGE_K = 10.0        # Onecta / P1/P2 deviation: -10..+10 K
+
+# Daikin Onecta: translation keys of its climate / number entities
+_ONECTA = "daikin_onecta"
+_ONECTA_KEYS: dict[tuple[str, str], str] = {
+    ("climate", "room_temperature"): "room_climate",
+    ("climate", "leaving_water_temperature"): "lwt_climate",
+    ("climate", "leaving_water_offset"): "lwt_offset_climate",
+    ("number", "leaving_water_offset"): "lwt_offset",
+    # #629: fixed setpoint (no curve) -> an absolute water temperature, never an offset
+    ("number", "leaving_water_temperature"): "lwt_absolute",
+    # #629: how the unit is controlled ([C-07]) and whether it has a heating curve
+    ("sensor", "controlmode"): "control_mode",
+    ("sensor", "setpointmode"): "setpoint_mode",
+}
+
+# P1/P2 MQTT bridge: object-id endings (any prefix, see engine/p1p2.py).
+# lwt_deviation_heating is the offset in weather-dependent mode;
+# lwt_abs_heating is the ABSOLUTE water temperature in fixed mode, never
+# an offset (hybrid dump: 43 °C, select fieldsettings_rt_lwt = LWT).
+_P1P2_ENDINGS: tuple[tuple[str, str, str], ...] = (
+    ("climate", "lwt_deviation_heating", "lwt_offset"),
+    ("climate", "lwt_abs_heating", "lwt_absolute"),
+    ("climate", "room_room_heating", "room_climate"),
+    ("number", "bridge_write_budget", "write_budget"),
+    ("select", "quiet_quiet_mode", "quiet_mode"),
+    ("switch", "mode_altherma_on", "heat_pump_switch"),
+    ("select", "fieldsettings_rt_lwt", "control_mode"),
+    ("select", "mode_program_wd_abs", "setpoint_mode"),
+)
+_P1P2_CURVE = re.compile(r"fieldsettings_1_0([0-3])_")
+
+# ESPAltherma v2 control (experimental): MQTT numbers, names vary per build
+_ESP_LWT = re.compile(r"espaltherma.*(leaving_water|lwt).*(target|setpoint)")
+_ESP_POWER = re.compile(r"espaltherma.*power_limit")
+
+_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+# #596: shadow mode. The comfort trim follows ``sensor.recommended_lwt_trim``
+# as soon as the entity map names it; under another key nothing follows it
+# until following is switched on (PR 2).
+SHADOW_KEYS = {"recommended_lwt_trim": "recommended_lwt_trim_shadow"}
+
+
+def entity_map(hass: HomeAssistant, entry_id: str) -> dict[str, dict[str, str]]:
+    """This entry's entities by key: {"sensor": {key: id}, "binary_sensor": {...}}."""
+    out: dict[str, dict[str, str]] = {"sensor": {}, "binary_sensor": {}}
+    reg = er.async_get(hass)
+    entry = hass.config_entries.async_get_entry(entry_id)
+    opts = getattr(getattr(entry, "runtime_data", None), "options", None) or {}
+    # #596 PR 2: "follow" publishes the advice under its own key: the comfort trim steps towards it
+    shadow = {} if opts.get(CONF_LWT_TRIM_FORECAST) == "follow" else SHADOW_KEYS
+    for ent in er.async_entries_for_config_entry(reg, entry_id):
+        if ent.platform != DOMAIN or ent.domain not in out or ent.disabled_by is not None:
+            continue
+        key = ent.translation_key or str(ent.unique_id).rsplit(f"{entry_id}_", 1)[-1]
+        out[ent.domain][shadow.get(key, key)] = ent.entity_id
+    return out
+
+
+def _p1p2_prefix(object_id: str, ending: str) -> str:
+    return object_id[: -len(ending)]
+
+
+def detect_controls(hass: HomeAssistant, p1p2_prefix: str | None = None) -> dict[str, Any]:
+    """Control entities on this Home Assistant, per backend (pure registry scan)."""
+    onecta: dict[str, str] = {}
+    p1p2: dict[str, dict[str, str]] = {}
+    esp: dict[str, str] = {}
+    for ent in er.async_get(hass).entities.values():
+        if ent.disabled_by is not None:
+            continue
+        dom, obj = ent.entity_id.split(".", 1)
+        if ent.platform == _ONECTA:
+            role = _ONECTA_KEYS.get((dom, ent.translation_key or ""))
+            if role is None and dom == "water_heater":
+                role = "dhw"
+            if role and role not in onecta:
+                onecta[role] = ent.entity_id
+            continue
+        if ent.platform != "mqtt":
+            continue
+        for want, ending, role in _P1P2_ENDINGS:
+            if dom == want and obj.endswith(ending):
+                p1p2.setdefault(_p1p2_prefix(obj, ending), {})[role] = ent.entity_id
+        m = _P1P2_CURVE.search(obj)
+        if dom == "number" and m:
+            p1p2.setdefault(obj[: m.start()], {})[f"curve_1_0{m.group(1)}"] = ent.entity_id
+        if dom == "number" and _ESP_LWT.search(obj):
+            esp.setdefault("lwt_target", ent.entity_id)
+        if dom == "number" and _ESP_POWER.search(obj):
+            esp.setdefault("power_limit", ent.entity_id)
+    chosen: dict[str, str] = {}
+    if p1p2:
+        key = p1p2_prefix if p1p2_prefix in p1p2 else max(p1p2, key=lambda k: len(p1p2[k]))
+        chosen = p1p2[key]
+    backends = [name for name, found in (("p1p2", "lwt_offset" in chosen or "lwt_absolute" in chosen),
+                                          ("onecta", bool(onecta)),
+                                          ("espaltherma_v2", "lwt_target" in esp)) if found]
+    return {"backends": backends, "onecta": onecta, "p1p2": chosen, "espaltherma_v2": esp,
+            "offset_range_k": OFFSET_RANGE_K}
+
+
+def controls_cached(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+    """detect_controls once per CONTROLS_TTL_S per entry (a registry walk)."""
+    now = time.monotonic()
+    hit = _cache.get(entry.entry_id)
+    if hit is not None and now - hit[0] < CONTROLS_TTL_S:
+        return hit[1]
+    data = {**dict(entry.data or {}), **dict(entry.options or {})}
+    res = detect_controls(hass, data.get(CONF_P1P2_PREFIX))
+    if data.get(CONF_SOURCE_TYPE) == SOURCE_TYPE_P1P2 and "p1p2" in res["backends"]:
+        res["backends"] = ["p1p2", *[b for b in res["backends"] if b != "p1p2"]]
+    res["p1p2_writes"] = p1p2_write_support(hass, data.get("model"))
+    res["unit_control"] = unit_control(hass, res)
+    _cache[entry.entry_id] = (now, res)
+    return res
+
+
+def _state(hass: HomeAssistant, entity_id: str | None) -> str:
+    st = hass.states.get(entity_id) if entity_id else None
+    v = str(st.state).strip() if st is not None else ""
+    return "" if v in ("unknown", "unavailable") else v
+
+
+def _method_of(raw: str) -> str | None:
+    """Onecta controlmode / P1/P2 RT-LWT select -> lwt / external_thermostat / room_thermostat."""
+    v = raw.lower().replace(" ", "_")
+    if not v:
+        return None
+    if v in ("lwt", "leaving_water_temperature") or v.startswith("leaving"):
+        return "lwt"
+    if "ext" in v:
+        return "external_thermostat"
+    return "room_thermostat" if "room" in v or v == "rt" else None
+
+
+def _setpoint_of(raw: str) -> str | None:
+    """Onecta setpointmode / P1/P2 WD-ABS select -> weather_dependent / fixed (for heating)."""
+    v = raw.lower().replace(" ", "_")
+    if v in ("wd", "weather_dependent", "weather_dependent_heating_fixed_cooling"):
+        return "weather_dependent"
+    if v in ("abs", "fixed", "weather_dependent_cooling_fixed_heating"):
+        return "fixed"
+    return None
+
+
+def unit_control(hass: HomeAssistant, ctl: Mapping[str, Any]) -> dict[str, Any]:
+    """#629: the unit's control method ([C-07]) and setpoint mode, and whether
+    the comfort trim can work on it.
+
+    The setpoints Onecta / the bridge expose decide first (Onecta warns its
+    controlmode value can disagree with them); the reported mode settles the
+    rest. ``trim``: ok / room_thermostat / fixed_setpoint / unknown."""
+    for source in ("onecta", "p1p2"):
+        roles = ctl.get(source) or {}
+        if roles:
+            break
+    else:
+        return {"source": None, "control_method": None, "setpoint_mode": None, "trim": "unknown"}
+    has_offset = "lwt_offset" in roles or "lwt_offset_climate" in roles
+    has_lwt = has_offset or "lwt_absolute" in roles or "lwt_climate" in roles
+    reported = _method_of(_state(hass, roles.get("control_mode")))
+    if source == "onecta" and "room_climate" in roles and not has_lwt:
+        method: str | None = "room_thermostat"
+    elif source == "onecta" and has_lwt and "room_climate" not in roles:
+        method = "lwt" if reported != "external_thermostat" else reported
+    else:
+        method = reported
+    setpoint = _setpoint_of(_state(hass, roles.get("setpoint_mode")))
+    if has_offset:
+        setpoint = "weather_dependent"
+    elif setpoint is None and ("lwt_absolute" in roles or "lwt_climate" in roles):
+        setpoint = "fixed"
+    if method == "room_thermostat":
+        trim = "room_thermostat"
+    elif setpoint == "fixed" and not has_offset:
+        trim = "fixed_setpoint"
+    else:
+        trim = "ok" if has_offset else "unknown"
+    return {"source": source, "control_method": method, "setpoint_mode": setpoint, "trim": trim}
+
+
+def _unit_model(hass: HomeAssistant) -> str:
+    """The code the unit reports (catalog match first, else any raw code)."""
+    from .engine.model_catalog import detected_unit_model
+    code = detected_unit_model(hass)
+    if code:
+        return code
+    for st in hass.states.async_all("sensor"):
+        if st.entity_id.endswith("_unit_model") and st.state not in ("", "unknown", "unavailable"):
+            return str(st.state)[:64]
+    return ""
+
+
+def p1p2_write_support(hass: HomeAssistant, model: str | None) -> dict[str, Any]:
+    """Field settings and quiet mode through the P1/P2 bridge: accepted on
+    this unit type? (the bridge never confirms a write, see engine/p1p2_writes)."""
+    from .const import family_for_model
+    return _p1p2_writes.support(model, _unit_model(hass), family_for_model(model) if model else None)
+
+
+def _num(v: Any) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and abs(x) != float("inf") else None
+
+
+def _on(v: Any) -> bool:
+    return str(v).strip().lower() in ("1", "on", "true", "yes", "active")
+
+
+def live_flags(s: Any, c: Any) -> dict[str, Any]:
+    """The live values the blueprint guards read (all None-safe)."""
+    from .coordinator import _stooklijn_room
+    attrs = getattr(s, "attrs", None) or {}
+    temps = _stooklijn_room(attrs)
+    room: float | None = None
+    ent = getattr(c, "indoor_temp_entity", None)
+    hass = getattr(c, "hass", None)
+    if ent and hass is not None:
+        st = hass.states.get(ent)
+        room = _num(st.state) if st is not None else None
+    if room is None:
+        room = temps.get("room_c")
+    opts = getattr(c, "options", None) or {}
+    # the user's own room setpoint, else the controller's, else the reference (#613: one resolver)
+    from .coordinator import resolve_room_setpoint
+    setpoint, sp_src = resolve_room_setpoint(hass, opts, temps.get("room_setpoint_c"))
+    hl = getattr(c, "_heat_loss", None) or {}
+    turnover = _num(hl.get("turnover_c"))
+    outdoor = temps.get("outdoor_c")
+    running = getattr(s, "state", "") == "running"
+    heating = running and getattr(s, "mode", "") == MODE_HEATING
+    start = float(getattr(s, "cycle_start_ts", 0.0) or 0.0)
+    run_min = round((time.time() - start) / 60.0, 1) if running and start > 0 else 0.0
+    defrost = _on(attrs.get(ATTR_DEFROST_OPERATION))
+    curve = str((getattr(s, "stooklijn_advies", None) or {}).get("state", "unknown"))
+    return {
+        "outdoor_c": outdoor,
+        "room_c": room,
+        "room_setpoint_c": setpoint,
+        # #634: entity / controller / profile: the trim follows only a setpoint someone chose
+        "room_setpoint_source": sp_src,
+        "lw_setpoint_c": temps.get("lw_setpoint_c"),
+        "turnover_c": turnover,
+        "above_turnover": None if turnover is None or outdoor is None else outdoor > turnover,
+        "running": running,
+        "mode": str(getattr(s, "mode", "unknown")),
+        "heating": heating,
+        "defrost": defrost,
+        "run_min": run_min,
+        "safe_to_adjust": heating and not defrost and run_min >= SAFE_RUN_MIN,
+        "curve_advice": curve,
+        # "unknown" = not computed yet (just after a restart), not learning
+        "curve_learning": curve == "no_data",
+        "notify_configured": "." in str(opts.get("notify_service") or ""),
+        # #596 PR 3: the forecast stays above the turnover over the floor's window
+        # (aligned to the local outdoor sensor, like the turnover it is compared with)
+        **_lwt_trim.mild_ahead(_aligned_weather(c), time.time(), turnover,
+                               opts.get(CONF_HEATING_SYSTEM), opts.get(CONF_SCREED_CM)),
+    }
+
+
+def _aligned_weather(c: Any) -> dict[str, Any] | None:
+    fn = getattr(c, "_weather_aligned", None)
+    if callable(fn):
+        res: dict[str, Any] = fn(time.time())
+        return res
+    w: dict[str, Any] | None = getattr(c, "_weather", None)
+    return w
+
+
+def automation_attrs(s: Any, c: Any) -> dict[str, Any]:
+    """Attributes of the cycle_state sensor for the blueprints."""
+    entry = getattr(c, "entry", None)
+    hass = getattr(c, "hass", None)
+    if entry is None or hass is None:
+        return {}
+    try:
+        from .control import tracker_of
+        tracker = tracker_of(c)
+        live = live_flags(s, c)
+        # #574: instances that may not write now (another blueprint has control)
+        live["blocked"] = tracker.blocked() if tracker is not None else []
+        return {"entity_map": entity_map(hass, entry.entry_id),
+                "controls": controls_cached(hass, entry),
+                "automation": live}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        _LOGGER.debug("blueprint attributes unavailable", exc_info=True)
+        return {}
+
+
+# ---------- daikin_cycle_ml.notify ----------
+
+SCHEMA_NOTIFY = vol.Schema({
+    vol.Required(ATTR_MESSAGE): vol.All(cv.string, vol.Length(min=1, max=4000)),
+    vol.Optional(ATTR_TITLE): vol.All(cv.string, vol.Length(max=200)),
+    vol.Optional(ATTR_ENTRY_ID): cv.string,
+    vol.Optional(ATTR_QUIET, default=True): cv.boolean,
+    vol.Optional(ATTR_PERSISTENT): cv.boolean,
+})
+
+
+def _quiet_now(opts: dict[str, Any], now: float) -> bool:
+    from .engine.notification_engine import (
+        DEFAULT_QUIET_END,
+        DEFAULT_QUIET_START,
+        _in_quiet_hours,
+        _parse_hhmm,
+    )
+    if not bool(opts.get("quiet_hours_enabled", False)):
+        return False
+    return _in_quiet_hours(now, _parse_hhmm(opts.get("quiet_hours_start"), DEFAULT_QUIET_START),
+                           _parse_hhmm(opts.get("quiet_hours_end"), DEFAULT_QUIET_END))
+
+
+def _slug(text: str) -> str:
+    """Stable notification id per title: one card per blueprint, replaced."""
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:40] or "message"
+
+
+async def async_notify(hass: HomeAssistant, coord: Any, data: dict[str, Any]) -> dict[str, Any]:
+    """Send like the integration's own alerts; returns what was done."""
+    opts = dict(getattr(coord, "options", None) or {})
+    title = str(data.get(ATTR_TITLE) or "").strip()
+    message = str(data[ATTR_MESSAGE])
+    text = f"{title}\n{message}" if title else message
+    if data.get(ATTR_QUIET, True) and _quiet_now(opts, time.time()):
+        return {"sent": False, "persistent": False, "reason": "quiet_hours"}
+    svc = str(opts.get("notify_service") or "")
+    sent = False
+    if "." in svc:
+        sent = bool(await coord._dispatch_notify(svc, text, context="blueprint"))
+    persistent = data.get(ATTR_PERSISTENT)
+    if persistent is None:
+        persistent = not sent and bool(opts.get("persistent_enabled", True))
+    if persistent:
+        await hass.services.async_call(
+            "persistent_notification", "create",
+            {"title": title or "Daikin Cycle ML", "message": message,
+             "notification_id": f"{DOMAIN}_blueprint_{_slug(title)}"},
+            blocking=False)
+    return {"sent": sent, "target": svc or None, "persistent": bool(persistent),
+            "reason": None if sent or persistent else "no_target"}
+
+
+async def _handle_notify(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    from .services import _resolve_optional_coordinator
+    coord = _resolve_optional_coordinator(hass, call.data.get(ATTR_ENTRY_ID))
+    return await async_notify(hass, coord, dict(call.data))
+
+
+def async_register_blueprint_services(hass: HomeAssistant) -> None:
+    hass.services.async_register(DOMAIN, SERVICE_NOTIFY, partial(_handle_notify, hass),
+                                 schema=SCHEMA_NOTIFY, supports_response=SupportsResponse.OPTIONAL)

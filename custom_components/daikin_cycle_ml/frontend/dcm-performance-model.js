@@ -16,24 +16,30 @@
 
   const P = (window.DaikinPerformanceCardParts = window.DaikinPerformanceCardParts || {});
   const DOMAIN = "daikin_cycle_ml";
-  const LANGS = ["en", "nl", "fr"];
+  const LANGS = ["en", "nl", "fr", "it"];
   const SUFFIX = {
-    thermal_power_live: ["thermal_power_live", "thermisch_vermogen_live", "puissance_thermique_instantanee"],
-    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac"],
-    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle"],
-    compressor_running: ["compressor_running", "compressor_actief", "compresseur_en_marche"],
-    defrost_active: ["defrost_active", "defrost_actief", "degivrage_en_cours"],
-    dhw_active: ["dhw_active", "sww_actief", "eau_chaude_en_cours"],
-    buh_active: ["buh_active", "buh_actief", "appoint_en_marche"],
+    thermal_power_live: ["thermal_power_live", "thermisch_vermogen_live", "puissance_thermique_instantanee", "potenza_termica_istantanea"],
+    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac", "specifiche_pdc"],
+    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle", "stato_ciclo"],
+    compressor_running: ["compressor_running", "compressor_actief", "compresseur_en_marche", "compressore_attivo"],
+    defrost_active: ["defrost_active", "defrost_actief", "degivrage_en_cours", "sbrinamento_attivo"],
+    dhw_active: ["dhw_active", "sww_actief", "eau_chaude_en_cours", "acs_attivo"],
+    buh_active: ["buh_active", "buh_actief", "appoint_en_marche", "buh_attivo"],
+    defrost_count_today: ["defrost_count_today", "ontdooiingen_vandaag", "degivrages_aujourd_hui", "conteggio_sbrinamenti_oggi"],
+    /* #623: the run's start (warm-up is no limit) */
+    current_cycle: ["current_cycle", "huidige_cyclus", "cycle_en_cours", "ciclo_attuale"],
     /* #495: the house line (optional) */
-    building_heat_loss: ["building_heat_loss", "warmteverlies_woning", "deperditions_du_logement"],
+    building_heat_loss: ["building_heat_loss", "warmteverlies_woning", "deperditions_du_logement", "dispersione_termica_edificio"],
   };
   const BINARY = ["compressor_running", "defrost_active", "dhw_active", "buh_active"];
   const REQUIRED_ROLES = ["thermal_power_live", "hp_specs"];
   const LOADS = ["thermal", "compressor", "electrical"];
   const WATCH = 85, BAD = 95;
+  /* BUH within this long after a defrost starts belongs to it (defrost + recovery) */
+  const DEFROST_BUH_S = 900 + 1200;
   const TOP = 0.9;       /* #478: within 10 % of a confirmed top speed = full speed */
   const LAG_K = 2;       /* water more than 2 K below its target = the unit cannot keep up */
+  const SETTLE_S = 1800, RECOVER_S = 1200;   /* #623: warm-up, defrost recovery */
   const NEAR_K = 3;   /* within 3 K of a known point counts as known (no "add a point" note) */
 
   const esc = (s) => String(s === undefined || s === null ? "" : s)
@@ -185,11 +191,12 @@
   function entryOf(hass, entityId) {
     const e = entityId && hass && hass.entities && hass.entities[entityId];
     const d = e && e.device_id && hass.devices && hass.devices[e.device_id];
+    if (d && typeof d.config_entry_id === "string" && d.config_entry_id) return d.config_entry_id;   /* HA 2026.8+ */
     const list = (d && d.config_entries) || [];
     return list.length ? list[0] : null;
   }
 
-  function buildModel(hass, config) {
+  function buildModel(hass, config, now) {
     const ids = resolveEntities(hass, config);
     const st = (role) => (ids[role] && hass.states[ids[role]]) || null;
     const at = (role) => (st(role) && st(role).attributes) || {};
@@ -203,6 +210,10 @@
       lwt: num(a.lwt_c), outdoor: num(a.outdoor_c), target: num(a.lw_setpoint_c),
       running: isOn("compressor_running"), defrost: isOn("defrost_active"), dhw: isOn("dhw_active"), buh: isOn("buh_active"),
     };
+    /* the unit runs the backup heater during a defrost and while the water
+       recovers: part of the defrost, not a capacity or settings problem */
+    const lastDefrost = num(at("defrost_count_today").last_defrost_ts);
+    live.buhDefrost = live.buh && (live.defrost || (lastDefrost !== null && (now === undefined ? Date.now() / 1000 : now) - lastDefrost <= DEFROST_BUH_S));
     const L = limits(specs, live.outdoor, live.lwt);
     /* #478: delivering more than the maximum proves the maximum is too low
        there: raise it to what the unit does now */
@@ -225,13 +236,24 @@
        stays below its target and the compressor is at a confirmed top speed
        (without one: at the estimated maximum heat). The backup heater is
        shown from its own signal, never predicted. */
-    const lagging = live.target !== null && live.lwt !== null && live.lwt < live.target - LAG_K;
+    /* #623: and only over a settled time frame. The integration judges the
+       last hour of settled heating (lwt_tracking); a warm-up, a defrost
+       recovery or a raised target is no limit. Without it (older
+       integration): not in the first 30 min of a run or 20 min after a
+       defrost. */
+    const trk = a.lwt_tracking && typeof a.lwt_tracking === "object" ? a.lwt_tracking : null;
+    const t0 = now === undefined ? Date.now() / 1000 : now, started = num(at("current_cycle").started_at);
+    const settled = trk ? trk.hold === null && num(trk.gap_k) !== null
+      : !(started !== null && t0 - started < SETTLE_S) && !(lastDefrost !== null && t0 - lastDefrost < RECOVER_S);
+    live.settled = settled; live.trackHold = trk ? trk.hold : null;
+    const lagging = settled && live.target !== null && live.lwt !== null
+      && (trk ? num(trk.gap_k) < -LAG_K : live.lwt < live.target - LAG_K);
     const fullSpeed = L.fTop !== null && live.rps !== null && live.rps >= TOP * L.fTop;
     const atLimit = lagging && (L.fTop !== null ? fullSpeed : loads.thermal !== null && loads.thermal >= BAD);
     const nearSpeed = L.fTop !== null && live.rps !== null && live.rps >= (WATCH / 100) * L.fTop;
     let lvl, key;
     if (!live.running) { lvl = "info"; key = "idle"; }
-    else if (live.defrost) { lvl = "info"; key = "defrost"; }
+    else if (live.defrost || live.buhDefrost) { lvl = "info"; key = "defrost"; }
     else if (loads.thermal === null && loads.compressor === null) { lvl = "info"; key = "no_limits"; }
     else if (atLimit) { lvl = "bad"; key = live.buh ? "at_limit_buh" : "at_limit"; }
     else if (live.buh) { lvl = "watch"; key = "buh_on"; }

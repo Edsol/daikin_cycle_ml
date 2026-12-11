@@ -28,7 +28,7 @@ same unit can be at full compressor speed while that number still says
 
 ## Installation
 
-1. Update Daikin Cycle ML (HACS) and restart Home Assistant.
+1. Update Daikin Cycle ML (Settings → Marketplace) and restart Home Assistant.
 2. Refresh the browser once.
 3. **Edit dashboard → + Add card**, search **Daikin Cycle ML · Performance**.
 
@@ -42,7 +42,7 @@ Or in YAML:
 |---|---|---|
 | `primary_load` | `compressor` | The big dial: `compressor`, `thermal` or `electrical` |
 | `title` | Performance | Card title |
-| `language` | Home Assistant | `en`, `nl` or `fr` |
+| `language` | Home Assistant | `en`, `nl`, `fr` or `it` |
 | `device_id` | first heat pump | When you have several |
 
 The limits are not card options: they belong to the integration, so every
@@ -62,9 +62,11 @@ water temperature (an estimate). When the unit delivers more than the
 estimate, the maximum is raised to what it does: a heat pump cannot
 deliver more than it can.
 
-**At its limit** (red) only when both are true for the current sample:
+**At its limit** (red) only when both are true over the last hour of
+settled heating (1.7.2, [#623](https://github.com/elRadix/daikin_cycle_ml/issues/623); settled leaves out the first 30 minutes of a run,
+20 minutes after a defrost and the backup heater):
 
-- the leaving water is more than 2 K below its target (the unit cannot
+- the leaving water stays more than 2 K below its target (the unit cannot
   keep up), and
 - the compressor runs within 10 % of a **confirmed** top speed (your
   value in the model profile); without one, the heat is at the estimated
@@ -77,7 +79,9 @@ while the heat pump still has reserve, the card says so.
 
 Verdicts: running with room to spare, working hard, at its limit (with or
 without the backup heater), backup heater on with reserve, defrost,
-compressor off.
+compressor off. While the water warms up, recovers from a defrost or
+the hour is still collecting, a full-speed compressor shows *Near its
+limit*, never *At its limit*. See the [advice catalogue](../../../docs/ADVICE.md).
 
 ## Model profile
 
@@ -126,14 +130,34 @@ Per outdoor and water temperature:
 | EVLQ05 / 08 CV3 | 5.12 / 10.02 kW (Daikin product table) |
 | all other models | the nominal kW (an estimate; type yours to correct it) |
 
-## Diagnostics for a bug report
+## Setup tab
 
-At the bottom of the card, **Download** saves the diagnostics file and
-**Copy** puts it on the clipboard, ready to paste into a
-[GitHub issue](https://github.com/elRadix/daikin_cycle_ml/issues/new/choose).
-It is Home Assistant's diagnostics file for the heat pump this card shows,
-without the list of every other custom integration Home Assistant adds to
-its own download. An administrator account is needed.
+**⚙ Setup** under the card (next to the card version) opens the card's
+Setup tab; **← Back to the card** closes it. The button shows how many
+inputs need a look (for example *2 to check*). The tab has:
+
+- **Versions**: this card, the integration and the heat pump model.
+- **Data the card uses**: source, water temperatures, flow, outdoor temperature, power meter, backup-heater meter, model; each OK, optional, to check or
+  missing, with what to do when it is not OK (for example *No room sensor:
+  comfort and heat loss need one*).
+- **Rules and numbers**: the thresholds the card judges by and what it has
+  learned or stored so far.
+- **Settings**: compressor-on threshold (rps), fallback power threshold, backup-heater steps (kW) and supply phases. Same labels, help and ranges as
+  Settings → Devices & services → Daikin Cycle ML → Configure. An
+  administrator can change them here; *Save* reloads the integration. An
+  emptied field goes back to the default.
+- **Documentation**: this guide and the related docs.
+- **Help and bug reports**: *Report an issue* opens a GitHub bug report with
+  the card, the versions and the model filled in; **Download** saves the
+  diagnostics file as `daikin_cycle_ml_diagnostics_<date>_<time>.json` and **Copy** puts it on the clipboard (Home Assistant's
+  diagnostics file for this heat pump, without the list of every other
+  custom integration). An administrator account is needed.
+
+Once an automation uses a Daikin Cycle ML blueprint, a badge next to
+**⚙ Setup** says who controls the heat pump (🤖 *Controlled by 2
+blueprint(s)*, ✋ *Manual control*; orange when a blueprint needs a look).
+Tap it for the Control sensor; the Efficiency card's **Control** tab has the
+details and the on / off switches ([blueprint guide](../../../docs/BLUEPRINTS.md)).
 
 ## Troubleshooting
 

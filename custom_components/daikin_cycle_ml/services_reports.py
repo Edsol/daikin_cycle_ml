@@ -5,6 +5,7 @@ the reports never sit in large state attributes (R401).
 """
 from __future__ import annotations
 
+import datetime as dt
 from functools import partial
 from typing import Any
 
@@ -24,16 +25,30 @@ SERVICE_REBUILD_REPORTS = "rebuild_reports"
 REPORT_SERVICES = (SERVICE_GET_REPORT, SERVICE_EXPORT_REPORTS, SERVICE_REBUILD_REPORTS)
 
 _MODES = [pr.ALL, *pr.MODES]
-_DAY = vol.Match(r"^\d{4}-\d{2}-\d{2}\Z")
+def _real_day(value: str) -> str:
+    """#605: a calendar date ("2026-02-30" passed the pattern and made the
+    range report raise ValueError instead of a validation error)."""
+    try:
+        dt.date.fromisoformat(value)
+    except ValueError as err:
+        raise vol.Invalid(f"not a date: {value}") from err
+    return value
+
+
+_DAY = vol.All(vol.Match(r"^\d{4}-\d{2}-\d{2}\Z"), _real_day)
 
 SCHEMA_GET_REPORT = vol.Schema({
     vol.Optional("entry_id"): str,
-    vol.Optional("period_type", default="month"): vol.In(list(pr.PERIOD_TYPES)),
-    vol.Optional("period"): vol.Match(r"^\d{4}(-W\d{2}|-\d{2}|/\d{2})?\Z"),
+    vol.Optional("period_type", default="month"): vol.In([*pr.PERIOD_TYPES, rq.RANGE]),
+    # year, ISO week, month, season, or a day (#542: the Day period's key)
+    vol.Optional("period"): vol.Match(r"^\d{4}(-W\d{2}|-\d{2}(-\d{2})?|/\d{2})?\Z"),
     vol.Optional("mode", default=pr.ALL): vol.In(_MODES),
     vol.Optional("compare", default="previous"): vol.In(["previous", "last_year", "none"]),
     vol.Optional("history", default=HISTORY_DEFAULT): vol.All(vol.Coerce(int), vol.Range(min=1, max=120)),
     vol.Optional("include_days", default=False): bool,
+    # period_type "range": any dates, from start to end (both included)
+    vol.Optional("start"): _DAY,
+    vol.Optional("end"): _DAY,
 })
 
 SCHEMA_EXPORT_REPORTS = vol.Schema({
@@ -66,6 +81,15 @@ def _coordinator(hass: HomeAssistant, call: ServiceCall) -> Any:
 
 async def _handle_get_report(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     coord = _coordinator(hass, call)
+    if call.data.get("period_type") == rq.RANGE:
+        start, end = call.data.get("start"), call.data.get("end")
+        if not start or not end:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="report_range_needs_dates")
+        return await rq.get_range_report(
+            _conn(coord), start=start, end=end, mode=call.data.get("mode", pr.ALL),
+            against=call.data.get("compare", "previous"), include_days=call.data.get("include_days", False),
+            scheme=coord.degree_day_scheme,
+        )
     return await rq.get_report(
         _conn(coord),
         period_type=call.data.get("period_type", "month"),

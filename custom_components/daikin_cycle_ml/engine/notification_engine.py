@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +20,8 @@ from ..const import (
     NOTIF_ID_DB_RETENTION_WARNING,
     NOTIF_ID_DEFROST_EXCESSIVE,
     NOTIF_ID_DHW_PENDULUM,
+    NOTIF_ID_BLUEPRINT_HUNTING,
+    NOTIF_ID_BLUEPRINT_MANUAL_CHANGE,
     NOTIF_ID_ENERGY_DAILY_ANOMALY,
     NOTIF_ID_HIGH_CYCLE_RATE,
     NOTIF_ID_KMEANS_RETRAIN_STALE,
@@ -169,6 +172,17 @@ BINARY_ALERT_MAP: dict[str, tuple[str, str, str]] = {
         SEV_WARNING,
         "Short cycling pattern\n{min_cycles} short runs in {window_min} min (threshold {threshold_min} min each){advice}",
     ),
+    # #574: official blueprints (control.py)
+    "blueprint_manual_change": (
+        "blueprint_manual_change",
+        SEV_WARNING,
+        "Manual change\n{entity}: {old} -> {new} while {automation} controls it{advice}",
+    ),
+    "blueprint_hunting": (
+        "blueprint_hunting",
+        SEV_WARNING,
+        "Blueprint hunting\n{automation}: {reason} ({count}){advice}",
+    ),
 }
 
 NOTIF_ID_BY_TYPE = {
@@ -191,6 +205,8 @@ NOTIF_ID_BY_TYPE = {
     "db_retention_warning": NOTIF_ID_DB_RETENTION_WARNING,
     "kmeans_retrain_stale": NOTIF_ID_KMEANS_RETRAIN_STALE,
     "energy_daily_anomaly": NOTIF_ID_ENERGY_DAILY_ANOMALY,
+    "blueprint_manual_change": NOTIF_ID_BLUEPRINT_MANUAL_CHANGE,
+    "blueprint_hunting": NOTIF_ID_BLUEPRINT_HUNTING,
 }
 
 
@@ -227,14 +243,21 @@ def _prefix_emoji(
     return f"{emoji} {message}"
 
 
+# Quiet hours are typed as free text: "22:30", "22:30:00" (a time picker),
+# "22.30" / "22u30" (Dutch) or "7".
+_HHMM = re.compile(r"^\s*(\d{1,2})(?:\s*[:.hHuU]\s*(\d{1,2})?)?(?:\s*[:.]\s*\d{1,2})?\s*$")
+
+
 def _parse_hhmm(value: str | None, fallback: str) -> tuple[int, int]:
-    src = (value or fallback).strip()
-    try:
-        hh, mm = src.split(":", 1)
-        return int(hh) % 24, int(mm) % 60
-    except (ValueError, AttributeError):
-        fh, fm = fallback.split(":", 1)
-        return int(fh), int(fm)
+    """(hour, minute) of a typed time; the fallback when it is not a time.
+
+    Before, only "HH:MM" was read: "22:30:00" and "22.30" silently fell back
+    to the default quiet hours."""
+    for src in (value, fallback):
+        m = _HHMM.match(str(src)) if src is not None else None
+        if m and int(m.group(1)) < 24 and int(m.group(2) or 0) < 60:
+            return int(m.group(1)), int(m.group(2) or 0)
+    return 0, 0
 
 
 def _in_quiet_hours(

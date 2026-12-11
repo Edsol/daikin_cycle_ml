@@ -2,6 +2,917 @@
 
 ## [Unreleased]
 
+## [1.40.1] - 2026-12-07
+
+### Fixed
+
+- Hybrid (Altherma R Hybrid) quality (#648, discussion #647): during a
+  defrost the gas boiler heats the water while the compressor stops. The
+  boiler-only rule (#218) ended the run before the defrost hold (#454)
+  applied, so every defrost (25 a day at 0-2 °C) split the run. The hold
+  now comes first.
+- A forward merge (#131) takes back the short-run, short-pause, good and
+  bad counters of the pieces it absorbs. A hybrid showed 10 short pauses
+  and 5 bad cycles on a day with one run, and the inflated short-run ratio
+  cost later cycles up to 20 points.
+- A merged run is rescored on its full length (short run, ΔT, backup
+  heater, defrost). It kept the score of its first piece, short-run
+  penalty included, after it had grown to many hours. The pause before
+  the run stays as it was; today's short-run ratio is recomputed.
+- On a hybrid, a compressor stop of up to 20 min while the gas boiler
+  heats is the boiler's turn, not a short pause: the next run gets no
+  short-pause penalty and it is not counted as one. The closed run says
+  `ended_by: boiler`.
+- `daily_summary_recent` days get `quality_run`: the score of the run that
+  covered a day on which no cycle started. A run of several days left the
+  days after its start without a score.
+- Daily summary card 1.5.1: those days show the run's score as an open,
+  dashed point and in the day details, outside the average.
+
+### Tests
+
+- `test_648_hybrid_defrost_quality.py`: the reporter's attributes (P1/P2,
+  EVLQ08CV3) with boiler + defrost, merge counters and rescore on a real
+  database, the carried day score through the sensor and the card in
+  EN / NL / FR / IT, the boiler's turn. The diagnostics joined the corpus.
+
+## [1.40.0] - 2026-12-07
+
+### Added
+
+- Blueprints know how the unit is controlled (#629):
+  `controls.unit_control` gives the control method ([C-07]: leaving
+  water, external or room thermostat), the setpoint mode (weather
+  dependent or fixed) and whether the comfort trim can work. Read from
+  Daikin Onecta (its setpoints first, then its `controlmode` /
+  `setpointmode` sensors) or the P1/P2 bridge (RT/LWT and WD/ABS selects).
+  Onecta's absolute *Leaving water temperature* number of a fixed setpoint
+  is now the `lwt_absolute` role, never written as an offset.
+- Damped LWT comfort trim 1.4.0: on room thermostat control (for example a
+  Madoka as room thermostat) or a fixed water temperature it writes
+  nothing and says once what to change at the unit, or to use Room
+  start/stop (#629).
+- Damped LWT comfort trim 1.5.0: aims at the room setpoint Daikin Cycle ML
+  knows (Room setpoint option or Daikin thermostat) instead of its own
+  target, so it no longer works against the trim advice half a degree
+  away; new input *Follow the room setpoint* (on). The `automation`
+  attribute gains `room_setpoint_source` (#634).
+- Efficiency card 1.16.0: the Control tab warns on such a unit and
+  recommends Room start/stop under **Add a blueprint** (#629).
+- `tools/ingest_onecta_diagnostics.py`: trims a Daikin Onecta diagnostics
+  file into a control fixture (`tests/fixtures/onecta`, #629).
+
+### Changed
+
+- Efficiency card Control screenshot and thumbnail rendered again: they
+  show the house settings badge, Sync and Blueprint updates (#625).
+
+### Fixed
+
+- Control: the P1/P2 bridge reconnecting (its climate target unknown,
+  then back) and Onecta's offset catching up with the bridge more than
+  90 min after a write no longer count as outside changes, so the badge no
+  longer shows "Blueprint + manual" when nobody changed anything (#636).
+
+### Tests
+
+- `tests/test_636_control_false_external.py`: prod-1's control changes
+  replayed: the bridge reconnect is no change, the late Onecta value a
+  readback, a value nobody holds still external (#636).
+- `tests/test_629_unit_control.py`: both Onecta installs (room thermostat
+  with a fixed setpoint, LWT control with a curve and the Onecta 6.x
+  entities), a control mode that disagrees with the setpoints, P1/P2, the
+  comfort trim run and the Control tab in EN / NL / FR / IT (#629).
+- `tests/test_634_trim_room_setpoint.py`: the trim follows the thermostat
+  and the option's setpoint, not the profile reference; the input off and
+  a target entity keep the own target (#634).
+
+## [1.39.0] - 2026-12-06
+
+### Added
+
+- Blueprints take the house settings (#625). Comfort trim 1.3.0, room
+  start / stop 1.2.0 and mild-weather guard 1.4.0 have **Use the house
+  settings** (on by default): they read the control sensor's settings for
+  the house at every run instead of fixed values. Each automation gets its
+  own copy that widens one step when it keeps reversing itself (cooldown,
+  deadband, hysteresis, minimum times; once per 2 days, at most 4 steps)
+  and relaxes after two quiet weeks; the hunting alert names the new
+  values (EN / NL / FR / IT). New control attributes `tuned`,
+  `blueprint_catalog` and per blueprint `house` / `level` / `sync`.
+- Efficiency card 1.15.0 (Control): **Sync house settings** writes the
+  house settings into an automation with its own values (after a
+  confirmation that lists the changes), and **Blueprint updates** compares
+  the installed blueprints with this release and updates them
+  (blueprint/import of the release tag, version checked, blueprint/save)
+  (#625).
+
+### Fixed
+
+- Advice judged on a time frame, never on one reading (#623, HVAC review
+  replayed on the 61 runs of a real EPRA12 database). The old guard read
+  the live leaving water against its target and called the unit
+  *tracking behind* in 59 of the 61 runs, in every weather: half the runs
+  need 14 minutes or more to come within 1 K of their level, one in ten
+  an hour, the slowest almost three hours. The new window (last hour,
+  judged once 30 minutes of settled heating are in; settled leaves out
+  the first 30 minutes of a run, 20 minutes after a defrost and the
+  backup heater) flags none of them. Below the target at part speed is
+  the unit holding back, not a capacity limit (engine/lwt_tracking.py).
+- Heating-curve advice: a room settled more than 1 K above its setpoint
+  lowers the curve (1 °C per 0.5 K, max 3, reason `room_above_setpoint`)
+  even when the curve matches what ran before; a room more than 0.5 K
+  below raises it only when the water reaches its target
+  (`room_below_setpoint`). The room is the mean of the last hour.
+- Efficiency card 1.14.0: water and room judged on the same hour;
+  *Collecting* until the hour is in; the backup heater during a warm-up
+  *helps while warming up* instead of *must take over*; a cold room with
+  the water far above its target says the heat does not reach the room
+  (never a warmer curve, never "a lower curve helps"); the Curve tab says
+  to wait while the water warms up; a room entity set on the card is
+  judged on its own last hour.
+- Performance card 1.7.2: *At its limit* only over the settled hour.
+- Forecast trim: the room error is the mean of the last hour (15 minutes
+  at least, reason `collecting_room` until then).
+
+### Added
+
+- `heating_curve_advice` attributes `tracking_hold`, `tracking_window`,
+  `room_window`; `thermal_power_live` attribute `lwt_tracking`.
+- docs/ADVICE.md: the advice catalogue, situation by situation, with the
+  reasoning.
+
+### Tests
+
+- tests/test_623_advice_dynamics.py (replay of the database, the window,
+  room override, coordinator wiring) and tests/test_623_advice_catalog.py
+  (45 situations: frost / mild / warm, cold / comfortable / warm room,
+  five water states, through the real card).
+- tests/test_625_blueprint_settings.py (blueprint versions and defaults
+  pinned to the files, tuning, the fan-coil hunting replay, the trim run
+  with the house settings, Sync and Update in Node and Chromium).
+
+## [1.38.0] - 2026-12-06
+
+### Changed
+
+- ESPAltherma pin moved to beta 1d95523 (Part of #552): no definition,
+  label or v2 catalog name changed. Upstream added *Release a held target
+  after* (a held target goes back to the unit's curve when nobody sends it
+  again); the blueprint docs now name that setting and the working-memory
+  box as ESPAltherma shows them, with 30 minutes, above the blueprints'
+  10-minute refresh.
+- Getting started: tick `BUH Step2` in ESPAltherma (not selected by
+  default upstream; some units run step 2 alone, ESPAltherma #724). The
+  integration already counts either step as the backup heater on.
+- Docs say **Marketplace** instead of HACS: since Home Assistant 2026.11
+  HACS is built in as Settings → Marketplace. The README button opens the
+  repository in the Marketplace (`marketplace_repository`); install,
+  update and card steps point there, with HACS named only for Home
+  Assistant before 2026.11 (the minimum is still 2026.9).
+- Efficiency card 1.13.0 (Part of #617): shorter tabs that are easier to
+  follow. Details sit in rows that open and close (open by themselves when
+  they need attention, remembered per browser); Help starts closed. Live
+  keeps every graph and adds a now / min / avg / max table under each, and
+  6 h and 12 h ranges. Curve keeps its graph; the 24 h strip, Carnot and
+  balance, and the specifications move into rows. Control shows what is
+  active first, the forecast trim as one number with a bar per reason,
+  links to each blueprint's manual and to its automation (*Change its
+  settings*), a log of the last 10 changes (blueprint, by hand, from
+  outside) and *Add a blueprint* at the bottom, above Help. The
+  screenshots and tab tours are new.
+- Power sensor help text (Part of #613): it said "fallback when RPS is
+  unavailable"; a meter is the first source of the electrical power, the
+  energy and every COP. Renamed *Power meter (optional, recommended)*, in
+  every language, with the note not to add the backup-heater sensor when
+  the meter already measures it.
+- Room setpoint (Part of #613): the Efficiency card and the heating-curve
+  advice fall back to the home profile's reference indoor temperature, as
+  the option promises (only the blueprints did). One resolver: the *Room
+  setpoint* option, else the Daikin RT setpoint, else the home profile;
+  `thermal_power_live.room_setpoint_source` says which. Efficiency card
+  1.12.1 says where to set the room setpoint when there is none.
+- Efficiency card 1.12.0 (Part of #611): the Control tab lists every
+  official blueprint with what it does, what it needs and an *Add to Home
+  Assistant* import button (all five with *Start here* for new users).
+  The advice no longer says *Lower the heating curve by 2 °C* while the
+  comfort trim steers the water (*Room warm: the trim corrects it*), or
+  next to the integration's *Keep the curve* (wait a day, then 1 °C).
+- Heat forecast (Part of #605): hot water already used today (up to a
+  normal day's) is expected so far, the rest of the day expects only what
+  is left; a tank heated at night read as 16.5 % above the expected day.
+- Last month report sensor (Part of #605): `days_with_data` and
+  `days_in_period` next to `coverage_days` (a share, 1 = every day),
+  `cop_matched_vs_previous_pct` / `_last_year_pct` (the COP the verdict
+  judges) and `verdict_by_vs_previous` / `_last_year` (what made it watch
+  or act).
+
+- P1/P2: field settings and quiet mode are written only on unit types that
+  accept them (Part of #603). The P1/P2 bridge does not report an ignored
+  change back, so the unit type decides: split hybrids yes, EJHA monobloc
+  hybrids probably, full-electric units no. New `controls.p1p2_writes`
+  attribute (engine/p1p2_writes.py); turnover guard 1.3.0 (*Auto* skips
+  quiet mode on full-electric units), curve sync 1.2.0 (refuses there,
+  with an override; says the change is sent, not confirmed).
+
+### Tests
+
+- tests/test_marketplace_compliance.py: docs say Marketplace, not HACS
+- tests/test_617_efficiency_redesign.py
+- tests/test_615_p1p2_no_compressor_hz.py
+- tests/test_613_room_setpoint_fallback.py
+- tests/test_611_blueprint_onboarding.py
+- `tests/test_605_prod1_db.py`: the prod-1 database (72 days, anonymised
+  by the new `tools/ingest_db.py` into `tests/fixtures/db/`) replayed:
+  stored history consistent, schema bootstrap keeps every row, roll-up
+  window edge, v35 repair, short pause at the DHW hand-over, room drift,
+  COP-below-datasheet text, day rows without a closed run.
+- tests/test_603_p1p2_writes.py
+- tests/test_605_prod1_events.py (replays of the prod-1 records, fail on
+  1.37.0); test_596_forecast_alignment pins the wall clock (failed once
+  2026-12-05 had passed). Restart replay of the starts count and DST
+  day-key cases in the same file. tests/test_605_hunt.py (quiet hours
+  formats, report service dates, defrost dropout, backup heater energy,
+  COP samples while idle).
+
+### Added
+
+- Control sensor attribute `log` (Part of #617): the last 10 control events,
+  newest first: blueprint actions (automation, blueprint, kind, old → new,
+  reason) and changes by hand, from outside or read back.
+- Optional room setpoint entity (Part of #596): Configure → Device →
+  Sensors → *Room setpoint*, a thermostat (its target), an `input_number`,
+  a `number` or a sensor. For leaving-water control without a Daikin room
+  thermostat: the controller still reports an *RT setpoint* of 20 °C, and
+  the reference indoor temperature of the home profile is 20 °C too, so
+  the room was judged against 20 °C. The entity wins over both for the
+  curve advice, the comfort verdicts on the cards, the blueprints and the
+  forecast trim advice (the comfort trim's own target still comes first).
+  EN / NL / FR / IT.
+
+### Fixed
+
+- Model from the label (Part of #615): an indoor code without its suffix,
+  such as EHYHBH08AA (Altherma R Hybrid with EVLQ08CAV3), was not
+  recognised; a code now resolves when every known code that starts with
+  it belongs to one model.
+- P1/P2 setup blocked when the bridge publishes no compressor frequency
+  (Part of #615). An EVLQ hybrid's bridge has no `…_mode_compressor_rpm`,
+  and the setup refused to go on without it. The compressor on/off
+  (`…_mode_compressor`) now counts for the compressor: the setup accepts
+  either, and runs start and end on the on/off when there is no frequency
+  (the frequency wins when both are there).
+- COP hourly roll-up cut at its window edge (Part of #605). The 30-day
+  window started mid-hour, so the hour turning 30 days old was re-rolled
+  from its newest samples only (prod-1: 68 of 1348 hours lost up to 7 of
+  12 samples). The window starts at a whole hour; data migration v35
+  rebuilds the stored hours that differ from their samples.
+- Room drift across two sources (Part of #605). When the room sensor was
+  unavailable for a moment the unit's own reading (prod-1: a fixed 20.0)
+  became the day's last or first room value: drift -2.41 K and +2.09 K,
+  and both days were left out of the heat-loss check. Drift now compares
+  the day's best source with itself.
+- "COP below datasheet" text (Part of #605): shows the 1 h mean that
+  raised the alert (was the tick value, "differs 42.2 %") and the
+  datasheet COP (was always "(datasheet)").
+- Day rows without a closed run (Part of #605): shortest and longest run
+  are unknown, not 0.0 min.
+
+- Short pause alert for an old pause (Part of #605). A pause is judged
+  when the run after it starts, not when that run closes: prod-1 alerted a
+  4.5 min pause of 05:24 at 03:02 the next night ("after 1 min") and again
+  at 03:37 ("after 35 min (less than 5.0 min)"). The message gives the
+  measured pause; a transient pump pulse is not the short run of the pair;
+  one pause and one short run are alerted once, not again after the
+  aggregation window; the binary sensor and the alert share one rule
+  (engine/cycle_events.py).
+- 30 s update while handling alerts (Part of #605): the four 7-day
+  database views behind the defrost / backup-heater alerts were read on
+  every 30 s update without a time limit, and prod-1 waited 26 s behind a
+  call that held the database. They refresh every 5 min, bounded like the
+  other views. Diagnostics `database.slow_ops` lists calls of 2 s or more
+  with the calls already running when each started, to name the holder.
+- P1/P2 readback counted as an outside change (Part of #605): the bridge
+  reports a written offset 20-50 min later on the `number` entity next to
+  the bridge climate. A value written by a blueprint or a person in the
+  last 90 min coming back is a readback (`control.readbacks_24h`), not an
+  external change. A manual change of a thermostat temperature shows the
+  old temperature, not `heat/-2.0`.
+- Compressor starts today (Part of #605): the computed count and its
+  split per mode count runs that started today, the open run included; a
+  heating / hot-water split and a pump pulse are not starts (prod-1 at
+  09:06 counted the 03:02 split and missed the 05:45 start). A stored
+  transient flag "0" read as transient on the cycles-today attributes and
+  in the k-means training rows.
+- Compressor starts today after a restart (Part of #605): cycles read
+  back from the database have no `continued` flag, so a heating /
+  hot-water split counted as a start again after Home Assistant
+  restarted. A segment is now recognised by its gap to the record before
+  it (same timestamp for a split, the next tick after the 48 h cap).
+- Yesterday / tomorrow day keys across DST (Part of #605): the nightly
+  cycle-count feed, the report catch-up check, the daily thermal
+  baseline and the day-ahead forecast log used now +/- 86400 s, one day
+  off in the last hour of a 25 h day and of the day before a 23 h day.
+  They now step a calendar day.
+- Quiet hours typed in another format (Part of #605): only "HH:MM" was
+  read; "23:30:00" and "23.30" silently fell back to 22:00-07:00. Seconds,
+  a dot or "u" between hours and minutes and a bare hour are now read.
+- Reports service dates (Part of #605): a date that does not exist
+  ("2026-02-30") passed the pattern and made `get_report` (range) and
+  `export_reports` fail with an error instead of a validation message.
+- Defrost time across a source dropout (Part of #605): the defrost state
+  is kept through missing samples (#308), so a 30 min dropout during a
+  2 min defrost counted 32 min. A defrost not seen for 5 min now ends at
+  the last sample it was seen on.
+- Backup heater energy (Part of #605): the energy tick took the backup
+  heater as on only for the value True; ESPAltherma sends "ON" / "1", so
+  electricity used by the backup heater alone (compressor off) was never
+  booked. The sensors now also show it straight away (high-water mark).
+  With the compressor off the energy is the power meter's reading, else
+  the backup heater's own meter, else step 1 / step 2 x the kW set in
+  Configure (an estimate); before, there was often no reading at all (the
+  estimate needs inverter current) and the heater's own heat sent the
+  tick down the heat-pump path, which booked no electricity.
+- Backup heater meter energy (Part of #605): the BUH power sensor was read
+  only inside the main power meter's read. Without a main meter, or while
+  it read 0, the BUH meter kWh stayed 0 (shown as "power_meter"), and a
+  dropout of the main meter kept counting the last BUH watts. The BUH
+  meter is now read every tick.
+- COP samples with the compressor off (Part of #605): the pump's overrun
+  over the standby draw read as a COP of 5-10 (flow 15 l/min, dT 0.2 K,
+  25 W) and was stored; such rows also fed the lost-run rebuild. Samples
+  are now taken only while the compressor runs.
+
+- Dutch Configure text (#596): the forecast trim option pointed at the
+  tab "Sturing"; the Efficiency card names it "Regeling".
+- Forecast trim advice, follow mode (Part of #596): the advice is a change
+  from the water temperature now (−2 = 2 K lower), but the comfort trim
+  blueprint 1.2.0 read it as the offset to reach and could step up in a
+  warm room (prod-1: offset −3, advice −2, room 22.05 °C for 21.5 °C).
+  Blueprint 1.2.1 steps the way the advice points, 1 K per cooldown, and
+  never against a room that is off its target by more than the deadband
+  (then its room rule decides). The 7-day comparison counts a step as
+  *agree* when it went the way the advice pointed. Texts in Configure,
+  the Control tab and the docs say "change from now" (EN / NL / FR / IT).
+- The weather forecast is aligned to the outdoor sensor (Part of #596): a
+  forecast is a grid-cell value and often 1-2 K off the sensor at the wall
+  (prod-1: sensor 4.7 °C, Open-Meteo 3.6 °C falling to 3.1 °C), which the
+  advice read as about 1 K "colder ahead". Every forecast hour is shifted
+  by sensor − forecast for the current moment (smoothed over an hour, not
+  used above 6 K) for the trim advice, the turnover look-ahead and the day
+  forecast. Without an outdoor reading the forecast for this hour is used
+  as the outdoor temperature. The advice and the shift read the same
+  outdoor temperature the heat-loss model learns from: the home profile's
+  outdoor sensor when set (prod-1: a weather station), else the unit's
+  R1T. New advice attributes `forecast_shift_k`,
+  `outdoor_source`; diagnostics `lwt_trim_forecast.forecast_alignment`
+  show the shift and the first hours as given and aligned.
+- The backup heater during a defrost and the 15 minutes after it is part
+  of the defrost (Part of #596): the unit protects and reheats the water.
+  It no longer gives *Backup heater in use* or a backup-heater warning on
+  the Efficiency card, *Backup heater on* on the Performance card, the
+  `buh_excessive` alert, a worse backup-heater share in the reports or a
+  cycle-score penalty. `runtime_buh_today` gets `defrost_s` /
+  `outside_defrost_s`, `events_by_day` and the day reports
+  `buh_defrost_min`. The Efficiency card says *N defrosts … the backup
+  heater ran X min during them to keep the water warm: normal, nothing to
+  do*; the Reports card shows that part on its own line. When only the
+  water (or the curve's cold end) is above the backup-heater limit and the
+  heater did not run, the headline says *Water in the backup-heater range*
+  instead of *Backup heater in use*. Cards: Efficiency 1.11.1, Performance
+  1.7.1, Reports 1.6.1.
+
+### Tests
+
+- tests/test_596_forecast_alignment.py, tests/test_buh_defrost_split.py,
+  tests/test_room_setpoint_entity.py;
+  prod-1 replays in test_596_trim_follow.py (warm room never steps up),
+  test_596_lwt_trim_integration.py (agree by direction, outdoor from the
+  forecast) and the card tests (backup heater inside 3 defrosts).
+
+## [1.37.0] - 2026-12-05
+
+### Added
+
+- Forecast turnover for the mild-weather turnover guard (#596 PR 3): the
+  blueprints' `automation` attributes carry `mild_ahead`, `mild_ahead_h`
+  and `outdoor_min_ahead_c` (the forecast stays above the learned turnover
+  point over the floor's window, at least 3 h). Turnover guard 1.2.0: new
+  opt-in setting *Hold back early when the forecast stays mild*: it holds
+  back before a mild afternoon when the room is already warm and keeps
+  holding until the forecast turns colder.
+- Comfort trim follows the forecast advice (#596, opt-in): a third choice
+  *Follow* for the forecast trim advice (Configure → Home profile, or
+  **Let the trim follow it** on the Efficiency card's Control tab, card
+  1.11.0). The advice is then published under `recommended_lwt_trim` and
+  the damped LWT comfort trim blueprint (1.2.0) steps towards it: 1 K per
+  cooldown, same limits and blocks, its room rule while the advice is
+  unknown; new setting *Follow the forecast trim advice* (on by default)
+  keeps one automation on the room rule. Every step reports its `source`
+  (`advice` / `room`); the control sensor counts `followed` steps.
+- Forecast trim advice (#596, opt-in, shadow mode): sensor
+  `recommended_lwt_trim` (K) with the water offset that suits the coming
+  hours: it looks ahead over the emitters' response time (radiators 1 h,
+  underfloor the screed in cm as hours) with the weather forecast, the
+  sun's height and clouds and the measured heat loss, plus a room
+  correction (comfort wins). Off by default: Configure → Home profile →
+  *Forecast trim advice*, or **Turn on (advice only)** on the Efficiency
+  card's Control tab (card 1.10.0). Nothing follows it yet: the blueprints
+  find it under `recommended_lwt_trim_shadow`, every comfort-trim step is
+  logged next to the advice (control store, 14 days) and the control
+  sensor and diagnostics (`lwt_trim_forecast`) compare them over 7 days.
+- Blueprint guide (#574): a guide and a changelog per blueprint
+  (`docs/blueprints/<name>/`) with settings examples for underfloor heating
+  (thick and thin screed), radiators and fan coils, how to start, stop and
+  switch, what the verdicts mean and the alerts; in
+  [docs/BLUEPRINTS.md](docs/BLUEPRINTS.md) a step-by-step start, *Start,
+  stop and switch*, *Monitoring and alerts* and *Best practice*, with
+  screenshots of the Control tab.
+- Control tab on the Efficiency card (#574, card 1.9.0): who controls the
+  heat pump, every blueprint automation with its verdict and reason, its
+  last change and an on / off switch (turning on one that steers the same
+  thing as others asks first, then turns those off; **Give it control**
+  for a paused one), the changes by hand or from outside in the last 24 h
+  and the blueprint settings that suit the house. While a blueprint steers
+  the water temperature, the Advice tab says so instead of offering − / +.
+  The two blueprint alerts link to this tab.
+- "Who controls" badge next to **⚙ Setup** on the five native cards
+  (#574): shown once a blueprint is used; orange when a blueprint needs a
+  look or a controlled setting was changed by hand. Daily summary 1.5.0,
+  Performance 1.7.0, Reports 1.6.0, Building 1.7.0.
+- Blueprint control (#574): `daikin_cycle_ml.report_action` (the
+  blueprints report every write) and a `control` sensor that shows who
+  controls the heat pump (manual / blueprint / mixed / external), a
+  verdict per blueprint (stabilizing, good, watch, act, blocked) and
+  settings suggested from the home profile. Changes a person makes in
+  Home Assistant to what a blueprint writes are recorded
+  (`context.user_id`), others as external. Two alerts in the setpoint
+  group: `blueprint_manual_change` and `blueprint_hunting`.
+- Several blueprints at once (#574): Daikin Cycle ML finds every
+  automation and script that uses an official blueprint and lets only
+  one of two conflicting ones write (the one on longest); the comfort
+  trim waits while the turnover guard holds back. New service
+  `daikin_cycle_ml.set_blueprint_active` turns one on and the conflicting
+  ones off.
+- Blueprints 1.1.0 (#574): report their actions, keep the cooldown, last
+  curve sync and paused automations in Daikin Cycle ML (no helpers
+  needed, the helper inputs stay optional) and step back while another
+  blueprint has control.
+- Blueprints (#574): five official blueprints with one-click import
+  (README and [docs/BLUEPRINTS.md](docs/BLUEPRINTS.md)): damped LWT
+  comfort trim (P1/P2 offset, Daikin Onecta offset, ESPAltherma v2
+  absolute target in working memory), room temperature start / stop,
+  mild-weather turnover guard (P1/P2 quiet mode, thermostat, switch,
+  ESPAltherma v2 power limit or only a message; every method optional),
+  learning phase guard and a P1/P2 heating curve sync script (field
+  settings 1-00..1-03, by hand, at most every 7 days, write budget above
+  50). Every entity field is optional: they find Daikin Cycle ML, the
+  room temperature, the turnover point and the Onecta / P1/P2 /
+  ESPAltherma v2 control entities on their own, and send their messages
+  through the notify setup in Configure. Guards: 1 K per cooldown, an
+  absolute temperature is never written as an offset (the P1/P2
+  `..._lwt_abs_heating` holds the fixed water temperature), write
+  budgets, frost guard, minimum on / off times, states a person set by
+  hand are left alone, ESPAltherma writes only after confirming working
+  memory. The guide lists every setting and the risks.
+- `cycle_state` attributes for the blueprints (#574): `entity_map` (every
+  entity by key, any language), `controls` (Onecta, P1/P2 bridge and
+  ESPAltherma v2 control entities found, cached 5 minutes) and
+  `automation` (outdoor and room temperature, turnover point,
+  `above_turnover`, `safe_to_adjust`, `curve_learning`, ...);
+  `entity_map` and `controls` are kept out of the recorder.
+- Service `daikin_cycle_ml.notify` (#574): sends a message to Configure's
+  notify target with its quiet hours, else as a persistent notification.
+- Tests: `tests/test_574_blueprints.py` (every blueprint run as a real
+  automation or script), `tests/test_574_blueprint_support.py`.
+
+- Setup tab in every native card (#588): **⚙ Setup** under the card opens
+  the card's versions and model, the status of every input it needs with
+  what to do when one is missing (room sensor, weather forecast, floor
+  area, power meter, ...), the rules and numbers it judges by, its own
+  Configure settings (same labels and ranges; an administrator saves them
+  and the integration reloads), links to the card guide and related docs,
+  a bug report prefilled with card, versions and model, and the
+  diagnostics buttons. One shared file (frontend/dcm-setup.js), EN / NL /
+  FR / IT. The bug report's Area list now has the Reports and Building
+  cards. Cards: Daily summary 1.4.0, Efficiency 1.8.0, Performance 1.6.0,
+  Reports 1.5.0, Building 1.6.0.
+- Tests: `tests/test_588_setup_tab.py`.
+- Card setup services (#588): `get_card_setup` returns what a native
+  card's Setup tab shows (the card's own settings with the labels, help
+  and ranges of Configure, the status of each input it needs such as a
+  room sensor or weather forecast, and the rules it judges by);
+  `set_card_settings` saves that card's settings only, within Configure's
+  ranges, for administrators, and reloads the integration. The Setup tab
+  in the cards follows in the next change.
+- Tests: `tests/test_588_card_setup.py`.
+
+- Weather forecast (#585): the Building (Live), Efficiency (Today) and
+  Reports (Forecast) cards ask for a weather forecast when none is set
+  (the heat forecast then repeats today's weather, 20-25 % off in a warming
+  or cooling week) and name a free source; an entity that could not be
+  read gets its own note. The Home profile's *Weather forecast* field and
+  the docs recommend [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local):
+  free, no account or API key, hourly cloud coverage. Cards: Building
+  1.5.1, Efficiency 1.7.2, Reports 1.4.1.
+
+### Fixed
+
+- Diagnostics download from a native card (#572): the Home Assistant
+  Android app saved the file under a random name (it names a `blob:`
+  download after the blob's id). The file is now named
+  `daikin_cycle_ml_diagnostics_<date>_<time>.json`, and inside the Android
+  app it goes through the app's own `handleBlob` message, which keeps that
+  name. The message after *Download* shows the name. Cards: Daily summary
+  1.4.1, Efficiency 1.8.1, Performance 1.6.1, Reports 1.5.1, Building 1.6.1.
+- Home profile (#571): a profile saved on the Building card's Profile tab
+  was stored but never used and the tab showed the old values again: the
+  `set_home_profile` service wrote the options without reloading (only the
+  Configure flow reloads by itself on current Home Assistant), so the
+  coordinator kept its old profile. A change now reloads the integration.
+  The Profile tab is the Configure form: the same eleven fields in its
+  order (the weather forecast was missing), under four headings (Home,
+  Heating, Design and installer, Sensors and forecast); empty fields show
+  the value used instead (design -7 °C, indoor 20 °C). Building card 1.5.2.
+- Merged runs (#571 diagnostics): a run joined after a short stop kept the
+  BUH and defrost flags of the absorbed part but not their time (`buh_s`,
+  `defrost_s`), so it read "BUH used, 0 min" and lost the time-based
+  penalty. The seconds are now added up.
+- Heat loss (#571 diagnostics): a fit of a few days can come out negative
+  (-43.7 W/K); it was shown as the learning value on the Building card. A
+  heat loss is never below zero: no learning value is shown then.
+
+- Heat loss (#582): internal gains came out negative on an underfloor
+  install with a fixed flow temperature (-789 W), the fit stayed
+  unpublished and the heat forecast read unknown. Gains cannot be negative:
+  the line is fitted through zero (`gains_clamped`), and a heat loss known
+  within 5 % is published even when single days scatter (`scatter`). That
+  install now reads 182 W/K.
+- Heating-curve advice (#582): a room above the comfort maximum on mild
+  days (22.5 °C for a maximum of 22) read "keep, room warm enough". A day
+  mean more than 0.3 K above `comfort_max_c` in the last 3 days now advises
+  a cooler curve (`room_too_warm`). New attributes `overheating` and
+  `curve_flatness` (the same water temperature from frost to mild weather).
+- Building day (#582): the I/U mode kept reading "DHW" for 33 h while the
+  unit stood still after a tank run; the day kept 2.7 h of space-heat
+  coverage and left the heat-loss and forecast scoring. With the
+  compressor stopped and the 3-way valve on the space circuit the water
+  goes to the house and is measured.
+
+- Model check (#573): an EHBH08EF6V wall hydrobox with an ERGA08EVH7
+  outdoor unit, set up as ERGA08EVH7, got the "model does not match your
+  unit" repair. ERGA08EVH7 is now one of the outdoor units of the 08 kW
+  E-series indoor units (EHBH/EHBX, EHVH/EHVX/EHVZ, EHSH/EHSX); the repair
+  clears itself within an hour after the update.
+- Building days (#583): the expected-against-actual blocks were built at
+  the first start before the room temperature and space heat were rebuilt
+  from history, and never again: 11 days kept "no fit" / "no temperature"
+  while the heat-loss fit used them. They are judged again after a
+  rebuild, a room fill or `recompute_building`. The day before the update
+  lost its rebuilt values at its next build (no room, no space heat); a day
+  built again without live values now keeps them. The rebuild and room
+  fill run once more after the update, which brings that day back.
+
+- Reports (#570): a day whose COP samples all passed no longer fails as a
+  whole. The day check used Carnot with the curve advice's lift offsets, a
+  third below the per-sample ceiling (5.42 against 8.03 at A2.6/W28): 13 of
+  14 days lost their COP, `cop_el_kwh` read 0.0 and the forecast error
+  stayed null. Stored days are rechecked once after the update; their
+  weeks, months and expectations follow.
+- Day report (#570): the hours of a day were always empty (`cop_hourly`
+  holds epoch hours, the query used seconds).
+- Heat loss (#570): days rebuilt from history have no sun value; read as
+  0 against about 0.065 on live days, the sun gain absorbed the difference
+  between the two groups (11,792 W on one install, -4,312 W and a poor fit
+  on another). The sun term now needs 7 days with a measured sun, rebuilt
+  days do not steer it, and a negative sun gain drops it.
+- Forecast scoring (#570): a forecast logged the night before is scored
+  whenever the day's energy is valid, also when the heat-loss fit is not
+  published that day.
+- DST days (#570): the daily summary and the hourly COP of a 23 h or 25 h
+  day no longer drop or double-count an hour.
+- Reports (#570, prod-1 diagnostics of 12-05): with heating flagged and hot
+  water valid, the whole-day and month COP were the hot water's alone
+  (2026-11: 3.91 against 5.37 measured). The whole-day COP now needs its
+  valid modes to carry 90 % of the day's electricity, else it is unknown.
+- Reports (#570): kWh per degree day divided the electricity of the valid
+  days by the degree days of all days (0.259 instead of about 2, verdict
+  "act"). It now divides by the degree days of the counted days. Stored
+  days and periods are rebuilt once after the update.
+- COP degradation (#570): a run with one defrost or backup-heater event
+  excluded every hour of the run. On an install that runs 19 h at a stretch
+  157 of 168 hours were dropped and the sensor stayed invalid. Runs longer
+  than 3 h now drop only the hours the events happened in (plus 15 min of
+  recovery); shorter runs as before.
+- Slow ticks (#570): the alerts-today read waited 33 s behind a write that
+  held the database (36 s tick). It now has the same 2 s budget as the
+  other reads; a step that outruns its budget is timed in the diagnostics
+  (`coordinator_timing.late_tasks`) so the slow step is named.
+- Diagnostics (#570): the home profile (floor area, calculated heat loss)
+  was redacted in the options but shown in the building sensors'
+  attributes. Those keys are now redacted wherever they appear; the
+  corpus files are scrubbed the same way.
+
+- COP against the datasheet (#569): without a power meter the COP divides
+  by ESPAltherma's estimate (current x 230 V x power factor 1 + 100 W),
+  often 10-40 % above the real draw at low load. Such a COP, or one below
+  30 % of the rated output, is shown but no longer judged: the
+  `cop_vs_datasheet_low` alert stays quiet and `cop_vs_datasheet_pct` gets
+  `band` `power_estimated` / `low_output` (new attributes `not_judged`,
+  `power_estimated`, `reference_lwt_c`, `defrost_dip`).
+- Datasheet reference (#569): never carried below the lowest published
+  water temperature (a unit at W26.6 was compared with 5.29 instead of
+  4.5), and without an A2 point it includes the defrost dip (9 % at +2 °C,
+  tapering to 0 at -7 and +7 °C). The Efficiency card uses the same
+  reference.
+- Efficiency card 1.7.1 (#569): "not judged" verdicts with the reason and
+  what helps (EN/NL/FR/IT).
+- Daily summary YAML card 1.1.2 (#569): BUH and defrost per day instead of
+  a share per cycle (runs of almost 24 h read "BUH 78 % / Defrost 178 %").
+
+### Changed
+
+- Heat loss (#578): with underfloor heating and a floor area set, a day
+  whose room drifted is corrected for the heat the screed stored or gave
+  back (capacity x drift, up to 2 K) instead of being left out above
+  0.5 K.
+- Heat forecast (#578): a unit that hardly stops (mean duty 90 % or more)
+  is not forecast below its learned output at minimum compressor speed
+  (one install ran at 15 rps all day, 45 % above the forecast). New
+  attribute `min_output_floor`.
+- Water dT (#578): `dt_from_attrs` keeps the size, the new
+  `dt_signed_from_attrs` the sign. A defrost that cools the water during
+  hot water or heating is no longer booked as heat delivered by flow x dT
+  (`calculation_source` `reversed`).
+- CI (#575): the pull-request checks run in one workflow, `ci.yml`, with
+  the same required job names. Nothing runs again on the push to main
+  (squash merges of up-to-date green PRs); a weekly run on main and
+  `workflow_dispatch` remain. A newer push cancels the older PR run, the
+  suite runs on all runner cores (pytest-xdist, dependencies with uv),
+  ruff / pylint / mypy skip PRs without Python changes and a docs-only PR
+  runs only the tests that read Markdown. HACS, hassfest and model-compat
+  run weekly instead of daily.
+
+### Tests
+
+- `tests/test_596_forecast_turnover.py` (#596): `mild_ahead` over the floor's
+  window (unknown without turnover or a fresh forecast), the live flags, the
+  guard holds early, keeps holding while it stays mild, releases when it
+  turns colder, opt-in, notify-only method.
+- `tests/test_596_trim_follow.py` (#596): follow mode in the entity map and the
+  card setting, the blueprint steps towards the advice and falls back to the
+  room rule, limits, cooldown and blocks kept, step source reported, Control
+  tab buttons.
+- `tests/test_596_lwt_trim_forecast.py`, `test_596_lwt_trim_integration.py`,
+  `test_596_lwt_trim_card.py` (#596): window, sun, gating, hysteresis,
+  sensor, shadow key, shadow log, diagnostics, card setting, Control tab in
+  EN / NL / FR / IT and Chromium.
+- `tests/test_574_control.py`, `test_574_control_tracker.py`,
+  `test_574_blueprints_v11.py` (#574): `report_action`, the control sensor
+  and its verdicts, arbitration between blueprints, manual-change and
+  hunting alerts, and blueprints 1.1.0 run as real automations.
+- `tests/test_574_blueprint_docs.py` (#574): a guide and a changelog per blueprint,
+  newest changelog version = the blueprint's version, links and images resolve.
+- `tests/test_574_control_card.py` (#574): the Control tab and the badge from the
+  control sensor of the real integration, EN / NL / FR / IT, switches and Chromium.
+- `tests/test_571_profile_saved_from_card.py`, `tests/test_571_building_profile_form.py`,
+  `tests/test_571_merge_keeps_buh_defrost_time.py`, `tests/test_571_negative_learning_ua.py` (#571).
+
+- `tests/test_569_cop_vs_datasheet.py`: replay of the reporter's
+  diagnostics (ERGA08EVH7, no power meter, W26.6), added to the corpus.
+- `tests/test_570_reports_checks.py`, `test_570_heat_loss_sun.py`,
+  `test_570_dst_days.py`: replays of the #570 installs (day COP, stored-day
+  recheck, heat-loss points of the corpus file plus the live days, DST
+  days); `test_542_day_reports.py` and `test_547_weather_forecast.py` use
+  `cop_hourly` as production writes it and score an unpublished-fit day.
+- `tests/test_570_prod1_dec05.py`: replay of prod-1's diagnostics of
+  12-05 (added to the corpus): day check on its own COP bands, whole-day
+  and month COP, kWh per degree day, degradation hours of a 19 h run, the
+  bounded alerts-today read, redaction of the home profile.
+- `tests/test_578_enhancements.py`: signed dT and a DHW defrost, the
+  forecast floor with install 2's learned minimum output, heat-loss points
+  corrected for stored heat.
+- `tests/test_582_overheating.py`: replay of an underfloor install's
+  diagnostics of 12-05 (added to the corpus): fit through zero on its 32
+  heat-loss points, the overheated day and the curve advice, the flat
+  curve of its COP bands, an idle day behind a stale "DHW" label.
+- `tests/test_573_erga08evh7_model_check.py`: replay of the reporter's
+  diagnostics (EHBH08EF6V + ERGA08EVH7, added to the corpus): candidates,
+  model check and repair.
+- `tests/test_583_building_days_rejudged.py`: the same report's gaps: an
+  open day keeps its rebuilt values through its next build, the room fill
+  judges the days again, the service only judges again when days changed.
+- `tests/test_585_weather_hint_cards.py`: the weather note on the three
+  cards in EN / NL / FR / IT, without an entity, with an unreadable one
+  and with a working one.
+- `tests/test_575_ci_workflows.py`: the required checks stay reachable
+  (job names, no workflow path filter, docs-only tests found).
+
+## [1.36.1] - 2026-11-30
+
+### Changed
+- **License**: from MIT to a non-commercial license. Personal, educational
+  and non-commercial use, changes and sharing stay free (with attribution
+  and the same terms). Commercial use and AI / ML model training need
+  written permission. Versions up to v1.36.0 remain under MIT; the
+  ESPAltherma-derived definitions keep their MIT license. See LICENSE.
+- HACS validation skips its license check (`ignore: license`): GitHub cannot
+  identify a non-commercial license, and the check is for the HACS default
+  store. The integration stays installable as a custom repository.
+
+### Fixed
+- Heat forecast and expected electricity read about 40 % too low on an
+  install whose cold days often failed an energy check (#547). The COP
+  model only knew the warm bands from the meter and carried their COP flat
+  to colder weather (5.95 assumed at 1 °C, about 4.6 metered).
+  - Bands the meter does not cover now come from the hourly COP, scaled
+    to the meter.
+  - A day whose hot water failed a check is judged on heating alone,
+    instead of being skipped (13 of 14 days were skipped).
+  - History is recalculated once after the update.
+- Diagnostics show the forecast models (heat-loss fit, COP bands with
+  their source and scale, hot water per weekday, forecast quality, weather
+  read) and every recent day's expected values with the checks that
+  skipped it.
+
+### Tests
+- `tests/test_547_prod1_replay.py`: the prod-1 season replayed. The COP at
+  1 °C follows the hourly bands scaled to the meter (the old model assumed
+  more than 5.4), recent days are judged on heating, and the diagnostics show the
+  models and the skipped days. Fails on v1.36.0.
+
+## [1.36.0] - 2026-11-29
+
+### Added
+- Native cards show the forecast (#547 A):
+  - **Reports 1.4.0**: a new *Heat loss & forecast* tab. It shows heat
+    loss, heat needed against delivered, electricity expected against used,
+    and the forecast's error and hit rate, with per-day charts and the
+    reasons days were not judged; Compare gets the new metrics.
+  - **Building 1.5.0**: *Today so far* on the Live tab, used against
+    expected, with today's and tomorrow's totals.
+  - **Efficiency 1.7.0**: *Expected so far*, *Expected today* and
+    *Tomorrow* on the Today tab.
+- Heat forecast with a **weather forecast** (#547 A): Configure → Home
+  profile → *Weather forecast* (any `weather.*` entity with an hourly
+  forecast; also `set_home_profile`).
+  - Read once an hour. The rest of today and tomorrow use its hours and
+    cloud cover instead of today's temperature.
+  - The forecast made the evening before is stored and judges the day
+    (`forecast_source: weather`), next to the old forecast that only used
+    the day before, so you can see what the weather forecast adds.
+- New sensor **Heat forecast** (`sensor.daikin_cycle_ml_heat_forecast`,
+  #547 A).
+  - State: today's expected electricity.
+  - During the day: what the heat pump should have used by now (each hour
+    at its measured outdoor temperature) against what it used, with the
+    delta in kWh and %.
+  - Tomorrow: heat, electricity and COP.
+  - The forecast error of the last 14 days and a confidence.
+  - Per-hour rows for the cards (not recorded).
+- Every finished day now carries **expected against actual** (#547 A):
+  - the day's own heat loss (W/K);
+  - the heat the house should have needed with the heat-loss fit, against
+    the heat delivered;
+  - the electricity the heat pump should have used, against the actual.
+    This is the needed heat at the COP of earlier days at the same outdoor
+    temperature, plus the hot water of that weekday;
+  - a forecast made only from the day before, and its error.
+
+  Each day is judged with the 120 days before it only. Weeks, months,
+  years, seasons and date ranges add them up (UA, delta, forecast error and
+  hit rate), and the comparison shows their change. Existing history is
+  filled once after the update. Base for the forecast sensor and the cards
+  that follow.
+- Reports card 1.3.0: choose a **date** (the Day period has a date picker)
+  or a **date range** (*From* / *To*): the report of any dates is built on
+  the spot from the stored days, compared with the same number of days just
+  before it or the same dates last year. `get_report` takes
+  `period_type: range` with `start` and `end`.
+
+### Tests
+- `tests/test_547_forecast_cards.py`: Reports *Heat loss & forecast* tab
+  (month, day, first month, no block), Building *Today so far* and its
+  explanation, Efficiency Today tiles, in EN / NL / FR / IT; the Today row
+  opens in Chromium.
+- `tests/test_547_weather_forecast.py`:
+  - reading the hourly answer (bad rows, clouds, naive times) and the
+    windows with their 75 % coverage;
+  - the forecast with weather: colder rest of day, tomorrow, cloud cover
+    against clear sky, a partial window;
+  - the coordinator's hourly read: throttle, errors keep the last
+    forecast, empty answer, stale after 3 h, another entity;
+  - the day-ahead log and the day row judged by it;
+  - the Home profile field and the service.
+- `tests/test_435_model_catalog.py`: ETVX12S3EJ9W alone and with
+  EPRA12EAW1 (#558).
+- `tests/test_547_heat_forecast.py`: the arithmetic on a round-number
+  house: so far, rest of day, tomorrow, sun, hours without an outdoor
+  value, summer, confidence and learning. Then the whole path: day rows,
+  the coordinator's models refresh, hour ticks, restart, and the sensor
+  with `hourly` unrecorded.
+- `tests/test_547_day_expect.py`: a simulated house (UA, gains, sun, COP
+  rising with the outdoor temperature, hot water per weekday) fed through
+  the coordinator's day payloads.
+  - The backfill learns UA within 5 % and the expected electricity within
+    8 % per day.
+  - A day is never changed by later days.
+  - Frozen days and periods get the block once after the update, and a
+    restart runs it.
+  - The COP bands, the weekday hot water and every reason a day is not
+    judged.
+- `tests/test_reports_date_range.py`: a range equals the stored month over
+  the same days; the reference (days before, last year, 29 February); the
+  service with and without dates; the card's date pickers under Node and in
+  Chromium (a change asks for those dates).
+
+### Fixed
+- Model setup: an Altherma 3 H MT indoor code with a one-digit tank part
+  (**ETVX12S3EJ9W**, EJ series) was not recognised. It now offers the
+  EPRA 8-12 kW outdoor units, and with **EPRA12EAW1** (three-phase) it picks
+  EPRA12. Daikin's certification sheet 4D133543C covers EPRA08-12 EV and
+  EW with the same rated data. (#558)
+- Reports card: the **Day** period stayed empty after the update ("No report
+  yet"), although the card says the first reports are built right after the
+  update. The one-time backfill of #508 had run before, so a restart only
+  refreshed the summary; the day reports of #542 and any night Home Assistant
+  was down waited for 03:00. A restart now builds what is missing (day
+  reports of earlier days, missed nights) at once.
+- Reports card, Day period: choosing another day (the drop-down or ‹ ›) was
+  refused by `get_report`, whose `period` only accepted a year, week, month
+  or season key; a day key (`2026-11-28`) is accepted now.
+
+### Tests
+- `tests/test_508_period_reports_coordinator.py`: a restart after the update
+  builds the missing day reports; an up-to-date install only refreshes.
+
+## [1.35.0] - 2026-11-29
+
+### Added
+- Building card 1.4.0: a **Live** tab, first and default. A cross-section of
+  the house as it runs now: the outdoor unit (compressor speed at the fan,
+  model, ΔT and flow; green while solar power covers it), the water to the
+  heat emitters (underfloor loops in section, radiators, fan coils, a mix or
+  two storeys), heat loss through roof and walls, the floor battery, solar
+  panels (`pv_entity`), a gas boiler's chimney (hybrid or `boiler: on`) and
+  a night sky. Every part, tile and bar opens an explanation in EN / NL / FR
+  / IT. New card options `emitters`, `upstairs`, `pv_entity`, `boiler`,
+  `night`.
+
+### Tests
+- `tests/test_495_building_live.py`: the Live tab on the real-integration
+  fixture for every emitter layout, solar, hybrid, night and off; texts
+  complete in four languages; every button explained; every button clicked
+  in Chromium (and Enter).
+
+## [1.34.1] - 2026-11-29
+
+### Fixed
+- *Heat loss needs a flow measurement* right after the update on an install
+  with a working flow sensor (Tweakers report, ESPAltherma v2 at 7.1 l/min).
+  The heat-loss fit reads finished days, and right after the update those are
+  all rebuilt from history: their heat comes from the COP samples, which need
+  a valid COP, so they had a room temperature but no heat, read as "no flow".
+  Rebuilt days no longer count as proof of a missing flow, and the repair
+  waits while the source gives a flow or today's live day has measured heat.
+  The repair text names all three values the heat loss needs (flow, leaving
+  and return water) in EN / NL / FR / IT.
+
+### Tests
+- `tests/test_flow_repair_v2.py`: replay on a real ESPAltherma v2 entity set
+  (139 entities): the live heat measurement, rebuilt days without heat, the
+  repair with and without a flow now.
+
+## [1.34.0] - 2026-11-29
+
+### Added
+- Italian (#543, contributed by a user): `translations/it.json` (setup,
+  options, entities, services, repairs, errors) and every native card
+  (Daily summary 1.3.0, Efficiency 1.6.0, Performance 1.5.0, Reports
+  1.2.0, Building 1.3.0): texts, verdict lines and main advice, the visual
+  editor's *Italiano*, entity IDs created in Italian, the diagnostics
+  download. Notifications and status reports in Italian
+  (`notification_language: it`, or *Home Assistant* with HA in Italian),
+  with the decimal comma; heating-curve advice states in Italian.
+- Tab tours: animated GIFs of the Efficiency (English and Italian),
+  Reports and Building cards (`tabs.gif`, `tabs-it.gif`) and a fresh
+  Daily summary `showcase.gif`, rendered from the real-integration fixtures
+  with `tools/render_card_gifs.py`; the README lists all five native cards.
+
+### Changed
+- Home Assistant 2026.11 / 2026.12 developer changes:
+  - the integration no longer uses the `UNDEFINED` sentinel (deprecated in
+    2026.12): a reconfigure passes a new title only when it renames the entry;
+  - entities opt in to in-place `entity_id` changes (2026.11,
+    `async_entity_id_changed`; the remove-and-add path goes in 2027.11);
+  - the native cards read the device's `config_entry_id` first (the
+    `config_entries` list is removed in 2027.8; child devices have none):
+    Daily summary 1.2.1, Efficiency 1.5.1, Performance 1.4.1, Reports 1.1.1,
+    Building 1.2.2;
+  - README: GitHub-only parts (build badges, install steps, quality,
+    development) are left out of the Marketplace page from 2026.12
+    (`<!-- ha-marketplace:exclude-start/end -->`).
+
 ### Added
 - Efficiency card 1.5.0: one **main advice** on top of Advice instead of a
   flat list (Tweakers feedback: a red "Act" badge with no matching advice,
@@ -72,6 +983,12 @@
 - `tests/test_542_day_reports.py`: day keys and references, the build and the
   one-time build for older days, the hours of a day, the Reports card with a
   real day report (EN / NL / FR).
+- `tests/test_ha_2026_12_compliance.py`: no UNDEFINED sentinel, the entity_id
+  hook with and without the base method, the cards' entry lookup on old,
+  current and child devices, the README sections left out of the Marketplace.
+- Italian (#543): `it` in every text-completeness test, an Italian render of
+  the Efficiency card with written-out verdicts and main advice, Italian
+  notifications (`test_463_alert_messages.py`).
 
 ## [1.33.0] - 2026-11-28
 

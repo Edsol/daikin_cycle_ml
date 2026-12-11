@@ -11,6 +11,8 @@ nothing to install, no YAML to paste.
 
 [CHANGELOG](CHANGELOG.md) · [All cards](../../README.md)
 
+![Tab tour](tabs.gif)
+
 | Overview | Compare | Dark |
 |---|---|---|
 | [<img src="preview.png" width="200" alt="Reports card">](preview.png) | [<img src="screenshot-compare.png" width="200" alt="Compare">](screenshot-compare.png) | [<img src="screenshot-dark.png" width="200" alt="Dark">](screenshot-dark.png) |
@@ -25,7 +27,7 @@ temperature**, so you see whether the heat pump itself did better or worse.
 
 ## Installation
 
-1. Update Daikin Cycle ML (HACS) and restart Home Assistant.
+1. Update Daikin Cycle ML (Settings → Marketplace) and restart Home Assistant.
 2. Refresh the browser once.
 3. **Edit dashboard → + Add card**, search **Daikin Cycle ML · Reports**.
 
@@ -41,12 +43,12 @@ cycle totals for good). After that, every night after 03:00.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `period_type` | `month` | `day`, `week` (ISO, Monday to Sunday), `month`, `year` or `season` |
+| `period_type` | `month` | `day`, `week` (ISO, Monday to Sunday), `month`, `year`, `season` or `range` (any dates) |
 | `mode` | `all` | `all`, `heating`, `dhw` or `cooling` |
 | `compare` | `previous` | `previous`, `last_year` or `none` |
 | `default_tab` | `overview` | `overview`, `energy`, `temps`, `cycling`, `events` or `compare` |
 | `title` | Reports | Card title |
-| `language` | Home Assistant | `en`, `nl` or `fr` |
+| `language` | Home Assistant | `en`, `nl`, `fr` or `it` |
 | `device_id` | first heat pump | When you have several |
 
 The heating season starts in the month set in **Configure → Advanced →
@@ -62,7 +64,8 @@ country of Home Assistant).
 | **Temperatures** | Outdoor mean / coldest / warmest, leaving and return water, ΔT, flow, degree days; per day (coldest – warmest band, outdoor, leaving and return water) or, for a day, per hour |
 | **Cycling** | Starts, runs, mean run, starts per running hour, running time, quality, compressor speed; starts and mean run per day; starts and quality over the last periods |
 | **Events & ML** | Backup heater minutes and share, defrosts, ML anomalies, alerts per type; defrosts and backup-heater minutes per day |
-| **Compare** | Every metric side by side with the change; kWh per degree day and COP over the last periods |
+| **Heat loss & forecast** | The house's heat loss (W/K) and the heat it needed against the heat delivered; the electricity expected for this weather against the electricity used, with a line on whether that is on, above or below expectation; the day-ahead forecast, its error and the days within 15 %. Per day: electricity used (bars), expected and forecast (lines), and the heat loss per day; days not judged with their reason ([Reports §1.1](../../../docs/REPORTS.md#11-expected-against-actual)). Without a weather forecast the tab asks for one (free: [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local), [Reports §1.3](../../../docs/REPORTS.md#13-with-a-weather-forecast)) |
+| **Compare** | Every metric side by side with the change (heat loss, electricity against expected and the forecast error included); kWh per degree day and COP over the last periods |
 
 **Why Good / Watch / Act.** The badge in the header is explained right under
 the controls: for example *Worth a look compared with Week 47 · 2026: COP
@@ -72,6 +75,17 @@ badge) for the verdict of every metric on Overview.
 **Charts** have gridlines with values, units, a second axis for COP on the
 right, the average as a dashed line and the period shown highlighted.
 Labels are weekdays in a week, day numbers in a month and hours in a day.
+
+## Choosing a date or a range
+
+- **Day**: a date picker; choose any day with a report, or step with ‹ ›.
+- **Date range**: two date pickers, *From* and *To* (by default the last 7
+  days up to yesterday). The report is built on the spot from the stored
+  days, with every tab and chart, and compared with the same number of days
+  just before it, or with the same dates last year.
+
+The same is available as an action: `daikin_cycle_ml.get_report` with
+`period_type: range`, `start` and `end`.
 
 ## How periods are compared
 
@@ -92,6 +106,35 @@ Labels are weekdays in a week, day numbers in a month and hours in a day.
 
 The reports are kept for good; `daikin_cycle_ml.rebuild_reports` rebuilds
 them, `daikin_cycle_ml.export_reports` exports them as JSON or CSV.
+
+## Setup tab
+
+**⚙ Setup** under the card (next to the card version) opens the card's
+Setup tab; **← Back to the card** closes it. The button shows how many
+inputs need a look (for example *2 to check*). The tab has:
+
+- **Versions**: this card, the integration and the heat pump model.
+- **Data the card uses**: source, outdoor temperature, power meter, room temperature, weather forecast, report history; each OK, optional, to check or
+  missing, with what to do when it is not OK (for example *No room sensor:
+  comfort and heat loss need one*).
+- **Rules and numbers**: the thresholds the card judges by and what it has
+  learned or stored so far.
+- **Settings**: degree-day scheme, weather forecast entity, outdoor sensor. Same labels, help and ranges as
+  Settings → Devices & services → Daikin Cycle ML → Configure. An
+  administrator can change them here; *Save* reloads the integration. An
+  emptied field goes back to the default.
+- **Documentation**: this guide and the related docs.
+- **Help and bug reports**: *Report an issue* opens a GitHub bug report with
+  the card, the versions and the model filled in; **Download** saves the
+  diagnostics file as `daikin_cycle_ml_diagnostics_<date>_<time>.json` and **Copy** puts it on the clipboard (Home Assistant's
+  diagnostics file for this heat pump, without the list of every other
+  custom integration). An administrator account is needed.
+
+Once an automation uses a Daikin Cycle ML blueprint, a badge next to
+**⚙ Setup** says who controls the heat pump (🤖 *Controlled by 2
+blueprint(s)*, ✋ *Manual control*; orange when a blueprint needs a look).
+Tap it for the Control sensor; the Efficiency card's **Control** tab has the
+details and the on / off switches ([blueprint guide](../../../docs/BLUEPRINTS.md)).
 
 ## Troubleshooting
 

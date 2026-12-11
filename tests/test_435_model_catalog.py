@@ -40,17 +40,22 @@ def test_flagged_set_matches_datasheets():
     "text,kind,key,candidates",
     [
         # the #435 unit: indoor 08 pairs with two outdoor sizes
-        ("EHBX08EF6V", "ambiguous", None, ["erga06eav3", "erga08eav3"]),
-        ("ehbx08ef6v", "ambiguous", None, ["erga06eav3", "erga08eav3"]),
+        ("EHBX08EF6V", "ambiguous", None, ["erga06eav3", "erga08eav3", "erga08evh7"]),
+        ("ehbx08ef6v", "ambiguous", None, ["erga06eav3", "erga08eav3", "erga08evh7"]),
         # indoor + outdoor: the outdoor code decides
         ("EHBX08EF6V + ERGA06EAV3", "exact", "erga06eav3", ["erga06eav3"]),
         ("EHBX08EF6V / erga06eav3", "exact", "erga06eav3", ["erga06eav3"]),
         ("EHBX04EF6V", "indoor", "erga04eav3", ["erga04eav3"]),
-        ("EHVX08S18EJ6V", "ambiguous", None, ["erga06eav3", "erga08eav3"]),
+        ("EHVX08S18EJ6V", "ambiguous", None, ["erga06eav3", "erga08eav3", "erga08evh7"]),
         ("EHSX04P30EF", "indoor", "erga04eav3", ["erga04eav3"]),
         # EPRA E 8-12 kW: flagged epra11eav3 never offered
         ("ETVX12S23EA9W", "ambiguous", None,
          ["epra08eav3", "epra10eav3", "epra12eav3"]),
+        # #558: a one-digit tank part (EJ series), and with the 3-phase outdoor unit
+        ("ETVX12S3EJ9W", "ambiguous", None,
+         ["epra08eav3", "epra10eav3", "epra12eav3"]),
+        ("EPRA12EAW1 + ETVX12S3EJ9W", "alias", "epra12eav3", ["epra12eav3"]),
+        ("EPRA12EAW1", "alias", "epra12eav3", ["epra12eav3"]),
         # #522: EL* indoor units pair with ERRA (Altherma 3 R MT), not EPRA
         ("ELBX12EF6V", "ambiguous", None,
          ["erra08eav3", "erra10eav3", "erra12eav3"]),
@@ -152,7 +157,7 @@ async def test_wizard_ambiguous_indoor_code_narrows_models(hass):
     sel = r["data_schema"].schema
     model_key = next(k for k in sel if str(k) == "model")
     opts = [o["value"] for o in sel[model_key].config["options"]]
-    assert opts == ["erga06eav3", "erga08eav3"]
+    assert opts == ["erga06eav3", "erga08eav3", "erga08evh7"]
     labels = [o["label"] for o in sel[model_key].config["options"]]
     assert all("indoor EHBH/EHBX" in lbl for lbl in labels)
     r = await flow.async_configure(

@@ -29,7 +29,10 @@ METRICS: dict[str, bool | None] = {
     "rps_mean": None, "outdoor_mean": None, "dd": None,
     "buh_min": False, "buh_share_pct": False, "defrost_count": None, "defrost_min": None,
     "alerts_total": False, "ml_anomalies": False,
+    # #547 A: heat loss, electricity against expected, forecast quality
+    "ua_w_k": False, "heat_delta_pct": None, "el_delta_pct": False, "forecast_wape_pct": False,
 }
+EXPECT_METRICS = ("ua_w_k", "heat_delta_pct", "el_delta_pct", "forecast_wape_pct")
 MIN_DD = 10.0          # below this a period is too mild to normalise per degree day
 MIN_MATCHED_BANDS = 2  # weather-matched COP needs at least two shared outdoor bands
 
@@ -47,14 +50,24 @@ def derived(data: Mapping[str, Any], scheme: str) -> dict[str, Any]:
     dd = _num((data.get("degree_days") or {}).get(scheme))
     out["dd"] = dd
     el, th = _num(data.get("cop_el_kwh")), _num(data.get("th_kwh"))
-    out["el_per_dd"] = round(el / dd, 3) if el is not None and dd and dd >= MIN_DD else None
+    # #570: cop_el_kwh is the electricity of the valid days only: divide by
+    # those days' degree days (periods built before #570 lack them)
+    dd_el = _num((data.get("degree_days_valid") or {}).get(scheme)) if "degree_days_valid" in data else dd
+    out["el_per_dd"] = round(el / dd_el, 3) if el and dd_el and dd_el >= MIN_DD else None
     out["th_per_dd"] = round(th / dd, 3) if th is not None and dd and dd >= MIN_DD else None
     runtime_h = _num(data.get("runtime_h"))
     cycles = _num(data.get("cycles"))
     out["starts_per_h"] = round(cycles / runtime_h, 2) if cycles is not None and runtime_h else None
     buh = _num(data.get("buh_min"))
+    if buh is not None:
+        # BUH during a defrost and its recovery protects the water: part of
+        # the defrost (its own metric), not graded as backup-heater use
+        buh = max(0.0, buh - (_num(data.get("buh_defrost_min")) or 0.0))
     out["buh_share_pct"] = round(100.0 * buh / (runtime_h * 60.0), 1) if buh is not None and runtime_h else None
     out["alerts_total"] = sum(int(v) for v in (data.get("alerts") or {}).values())
+    exp = data.get("expect") or {}
+    for k in EXPECT_METRICS:
+        out[k] = exp.get(k)
     return out
 
 

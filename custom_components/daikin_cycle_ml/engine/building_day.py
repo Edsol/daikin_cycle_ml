@@ -32,6 +32,7 @@ from ..const import (
     ATTR_3WAY_VALVE,
     ATTR_DEFROST_OPERATION,
     ATTR_INLET_WATER_R4T,
+    ATTR_INV_FREQUENCY_RPS,
     ATTR_LEAVING_WATER_AFTER_BUH,
     ATTR_LEAVING_WATER_BEFORE_BUH,
     tolerant_on,
@@ -86,7 +87,14 @@ def space_heat_kw(view: Mapping[str, Any]) -> float | None:
     if tolerant_on(view.get(ATTR_3WAY_VALVE)):
         return None  # the water goes to the tank
     defrost = tolerant_on(view.get(ATTR_DEFROST_OPERATION))
-    if not defrost and classify_mode(view) != "heating":
+    mode = classify_mode(view)
+    if mode == "dhw" and view.get(ATTR_3WAY_VALVE) is not None and _num(view.get(ATTR_INV_FREQUENCY_RPS)) == 0:
+        # #582: the I/U mode keeps reading "DHW" while the unit stands still
+        # after a tank run (33 h on one install). With the compressor stopped
+        # and the 3-way valve on the space circuit the water goes to the house
+        # (flow x dT about 0); a real tank run has the compressor running
+        mode = "heating"
+    if not defrost and mode != "heating":
         return None
     flow = flow_from_attrs(dict(view))
     lwt = _num(view.get(ATTR_LEAVING_WATER_AFTER_BUH))
@@ -130,14 +138,16 @@ def tick(acc: dict[str, Any], view: Mapping[str, Any], *, dt_s: float,
     if p is None and not boiler and heat_known_off(view):
         p = 0.0
         acc["heat_off_s"] += dt_s
+    ends = _ends(acc, indoor_src) if t_in is not None else "keep"
     if hour is not None and 0 <= hour < NIGHT_END_H:
-        _tick_night(acc, view, dt_s, t_in, t_out, p)
+        _tick_night(acc, view, dt_s, t_in, t_out, p, ends)
     if t_in is not None:
         acc["indoor_sum"] += t_in * dt_s
         acc["indoor_s"] += dt_s
-        if acc["indoor_first"] is None:
-            acc["indoor_first"] = t_in
-        acc["indoor_last"] = t_in
+        if ends != "skip":
+            if acc["indoor_first"] is None or ends == "reset":
+                acc["indoor_first"] = t_in
+            acc["indoor_last"] = t_in
         # the best source seen during the day names it
         if indoor_src in SOURCES and (acc["indoor_src"] not in SOURCES
                                       or SOURCES.index(indoor_src) < SOURCES.index(acc["indoor_src"])):
@@ -151,8 +161,28 @@ def tick(acc: dict[str, Any], view: Mapping[str, Any], *, dt_s: float,
         acc["sun_s"] += dt_s
 
 
+def _rank(src: str | None) -> int:
+    return SOURCES.index(src) if src in SOURCES else len(SOURCES)
+
+
+def _ends(acc: Mapping[str, Any], indoor_src: str | None) -> str:
+    """#605: how a reading moves the day's first / last room value.
+
+    The drift (last - first) compares one source with itself. prod-1: the
+    room sensor was unavailable for a moment at midnight and the unit's
+    fixed 20.0 became the day's last value (drift -2.41 K) and the next
+    day's first (+2.09 K), so both days lost their heat-loss check.
+    ``skip``: a worse source than the day's best; ``reset``: a better
+    source than the one the day started with; ``keep``: the same."""
+    new, best = _rank(indoor_src), _rank(acc.get("indoor_src"))
+    if new > best:
+        return "skip"
+    return "reset" if new < best else "keep"
+
+
 def _tick_night(acc: dict[str, Any], view: Mapping[str, Any], dt_s: float,
-                t_in: float | None, t_out: float | None, p: float | None) -> None:
+                t_in: float | None, t_out: float | None, p: float | None,
+                ends: str = "keep") -> None:
     acc["night_s"] += dt_s
     if p is not None:
         acc["night_heat_kwh"] += p * dt_s / 3600.0
@@ -160,9 +190,10 @@ def _tick_night(acc: dict[str, Any], view: Mapping[str, Any], dt_s: float,
     if t_in is not None:
         acc["night_in_sum"] += t_in * dt_s
         acc["night_in_s"] += dt_s
-        if acc["night_in_first"] is None:
-            acc["night_in_first"] = t_in
-        acc["night_in_last"] = t_in
+        if ends != "skip":
+            if acc["night_in_first"] is None or ends == "reset":
+                acc["night_in_first"] = t_in
+            acc["night_in_last"] = t_in
     if t_out is not None:
         acc["night_out_sum"] += t_out * dt_s
         acc["night_out_s"] += dt_s

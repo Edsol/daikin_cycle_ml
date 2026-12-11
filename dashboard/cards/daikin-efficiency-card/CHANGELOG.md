@@ -1,5 +1,272 @@
 # Changelog · Efficiency card (native)
 
+## [1.16.0] - 2026-12-06
+
+### Added
+
+- Control tab: on a unit with room thermostat control ([C-07]=2, for
+  example a Madoka as room thermostat) or a fixed water temperature (no
+  heating curve), a warning says the comfort trim cannot work and what to
+  change at the unit. **Add a blueprint** then recommends Room start/stop
+  first and marks the comfort trim *Not for this unit* (#629).
+
+## [1.15.0] - 2026-12-06
+
+### Added
+
+- Control tab: per blueprint row whether it uses the house settings
+  (and how many steps wider after it kept reversing itself) or its own
+  values, with **Sync house settings**: a confirmation lists each value
+  (now → house) and **Write** saves them into the automation (#625).
+  YAML automations show the difference without a button.
+- **Blueprint updates**: the installed official blueprints against the
+  versions of this release; **Update to X.Y.Z** imports the file of the
+  release tag, checks its version and saves it over the old one. Only an
+  administrator sees the list (#625).
+- Control screenshot and thumbnail show the house settings badge,
+  **Sync house settings** and **Blueprint updates** (same filenames).
+
+## [1.14.0] - 2026-12-06
+
+### Changed
+
+- The water against its target is judged on the last hour of settled
+  heating, never on one reading (#623). Settled leaves out the first 30
+  minutes of a run, 20 minutes after a defrost, hot water and the backup
+  heater; until 30 minutes are in, the card says *Collecting* with the
+  minutes it has. Below its target at part speed reads *Holds back*
+  (capacity left), only near the compressor's top speed *below its
+  target*.
+- The room is judged on its mean over the last hour (30 minutes at
+  least) for comfort and the advice.
+- Backup heater while the water warms up or the hour is collecting:
+  *helps while warming up*, no longer *must take over*.
+- A room sensor or thermostat set on the card (`room_entity`) is judged
+  on its own last hour (its history is loaded with the card's).
+- *Do not raise the curve* gives the reason that fits: the unit is short,
+  the water is still on its way, or the water is already above its target.
+- Water far above its target with a cold room no longer says *a lower
+  curve helps*: the heat does not get from the water into the room.
+
+### Added
+
+- Advice *The heat does not reach the room*: a cold room while the water
+  stays far above its target (valves, thermostatic heads, flow, air, the
+  room sensor's place); never a warmer curve.
+- Advice *Still warming up*: a cold room while the water is on its way;
+  the Curve tab says to wait instead of *raise*.
+- Texts for the new states in English, Dutch, French and Italian
+  (`dcm-efficiency-dyntext.js`). The full catalogue:
+  [docs/ADVICE.md](../../../docs/ADVICE.md).
+
+## [1.13.0] - 2026-12-06
+
+### Changed
+
+- Shorter, summary first (#617). Sections other than the main graphs are
+  rows that open and close, each with a one-line summary and a coloured
+  dot; rows that need attention open by themselves, and the card
+  remembers what you open (per browser). Help starts closed. The tabs sit
+  on one row that scrolls on a phone.
+- Live: every graph stays open. New time ranges 6 h and 12 h (30 m, 3 h,
+  6 h, 12 h, 24 h). Under each graph a table gives now / min / avg / max
+  of every line over the chosen range (time-weighted mean).
+- Curve: the graph is unchanged; below it the advice, the four tiles, then
+  rows for the last 24 hours, efficiency now (Carnot, heat balance,
+  defrosts) and the datasheet with the fitted formula.
+- Control: "Active now" first (each running blueprint with its verdict and
+  last action), then the forecast trim with the advised offset in large
+  figures and its reasons as bars, then the log, all blueprints, the
+  settings, and "Add a blueprint" at the bottom.
+
+### Added
+
+- Control: a log of the last 10 actions, by a blueprint, by hand or from
+  outside Home Assistant, with what changed and why.
+- Control: every blueprint links to its manual, and a running automation
+  opens in Home Assistant's editor to change its settings.
+- New screenshots and tab tours (English, Italian) of the new layout, same
+  filenames.
+
+### Fixed
+
+- Control: a forecast reason that rounds to 0.0 K is no longer listed
+  ("Sun −0.0 K").
+
+## [1.12.1] - 2026-12-06
+
+### Fixed
+
+- No room setpoint (#613): the Advice tab now says where to set it
+  (Configure → Device → Sensors → Room setpoint: a thermostat's target, an
+  input_number or a number) and that a room temperature sensor is not the
+  setpoint. The hint about the card's `room_entity` shows only when the
+  room temperature itself is missing. A setpoint taken from the home
+  profile says so. Needs the integration's
+  `thermal_power_live.room_setpoint_source`.
+
+## [1.12.0] - 2026-12-06
+
+### Added
+
+- Control tab: **Add a blueprint** (#611). Each official blueprint with
+  what it does, what it needs and an **Add to Home Assistant** button
+  (Home Assistant's blueprint import link), the three steps to create an
+  automation from it, and links to your blueprints and the guide. Without
+  any blueprint, all five are shown first with *Start here* on the comfort
+  trim; with blueprints in use, the ones not used yet follow under *More
+  blueprints*. EN / NL / FR / IT.
+
+### Changed
+
+- Advice: while a blueprint steers the water temperature (comfort trim,
+  curve sync), a warm or cool room is its job (#611). The main advice says
+  *Room warm: <name> corrects it*, leaves the heating curve alone and links
+  the Control tab, instead of *Lower the heating curve by 2 °C*; the curve
+  change by hand comes back only when the trim has sat at its limit for a
+  day. The integration's own "lower" / "raise" shows as *points the same
+  way: the trim takes the water there step by step*.
+- Advice: a room off its setpoint while the integration (with its own room
+  sensor) keeps the curve says *wait: if the room stays this warm for a
+  day, lower the curve by 1 °C* (*The room is warmer than its setpoint*)
+  instead of a 2 °C step next to *Keep the curve* (#611).
+
+## [1.11.1] - 2026-12-05
+
+### Fixed
+
+- The backup heater during a defrost and the 15 minutes the water needs
+  to recover no longer gives *Backup heater in use* or a backup-heater
+  warning (#596): the unit protects the water, nothing to act on. Today
+  says *Good: N defrosts … The backup heater ran X min during them to keep
+  the water warm: normal, nothing to do*; only backup-heater time outside
+  the defrosts is flagged, and says so. Live shows *Defrost* while the
+  water recovers. Needs the integration's `runtime_buh_today` attributes
+  `defrost_s` / `outside_defrost_s` (older versions: all of it counts).
+- Control tab: the forecast trim advice is a change from the water
+  temperature now; *Following* says the trim steps the way it points,
+  never against a room that is too cold or too warm (blueprint 1.2.1).
+
+## [1.11.0] - 2026-12-05
+
+### Added
+
+- **Control** tab, **Forecast trim advice** (#596): **Let the trim follow
+  it** sets the advice to *follow*: the comfort trim blueprint (1.2.0)
+  steps towards it. The section then says so and counts over 7 days the
+  trim steps that followed the advice; **Advice only** goes back to shadow
+  mode. EN / NL / FR / IT.
+
+## [1.10.0] - 2026-12-05
+
+### Added
+
+- **Control** tab: **Forecast trim advice** (#596), opt-in with **Turn on
+  (advice only)** (`daikin_cycle_ml.set_card_settings`, an administrator;
+  also in ⚙ Setup). Once on: the water offset that suits the coming hours
+  (weather forecast, sun, measured heat loss), what drives it (*Sun*,
+  *Colder ahead*, *Milder ahead*, *Room off target*), its confidence, why
+  there is no advice yet, and over 7 days how many comfort-trim steps went
+  the way of the advice. Shadow mode: nothing follows it yet. EN / NL / FR /
+  IT.
+
+## [1.9.0] - 2026-12-05
+
+### Added
+
+- **Control** tab (#574): who controls the heat pump (you, blueprints,
+  another app or automation, or blueprints + changes by hand), every
+  automation that uses a Daikin Cycle ML blueprint with its verdict
+  (good / stabilizing / watch / act / paused / off) and the reason, its
+  last change and an on / off switch (`daikin_cycle_ml.set_blueprint_active`).
+  Turning on a blueprint that steers the same thing as others asks first,
+  then turns those off; **Give it control** hands control to a paused one.
+  Below: changes by hand or from outside in the last 24 h and the blueprint
+  settings that suit your house. The tab's dot follows the blueprints'
+  verdict. `default_tab` and `tabs` accept `control`. EN / NL / FR / IT.
+- A badge next to **⚙ Setup** says who controls the heat pump once a
+  blueprint is used; it opens the Control tab.
+
+### Changed
+
+- **Advice** tab: while a blueprint steers the water temperature (comfort
+  trim or heating-curve sync), the − / + buttons make way for a note to
+  change the blueprint's settings instead.
+
+## [1.8.1] - 2026-12-05
+
+### Fixed
+
+- Diagnostics **Download** (#572): the file is named
+  `daikin_cycle_ml_diagnostics_<date>_<time>.json` (for example
+  `..._2026-12-05_1430.json`). In the Home Assistant Android app it was
+  saved under a random name; the app now gets the file with this name.
+
+## [1.8.0] - 2026-12-05
+
+### Added
+
+- **Setup** tab (#588): versions, the status of every input the card
+  needs with what to do when one is missing, the rules and numbers it
+  judges by, its own Configure settings (an administrator can save them),
+  links to the docs, a prefilled bug report and the diagnostics buttons
+  (moved here from the bottom of the card). EN / NL / FR / IT.
+
+## [1.7.2] - 2026-12-05
+
+### Added
+
+- **Today** tab, below the expected tiles: a note when no weather forecast is set up (#585). Without one
+  the rest of today and tomorrow are forecast from today's weather, which
+  is 20-25 % off in a warming or cooling week. The note names a free source
+  (Open-Meteo Enhanced: no account, no API key) and where to choose it
+  (Configure → Home profile → Weather forecast). A weather entity that could
+  not be read gets its own note. EN / NL / FR / IT.
+
+## [1.7.1] - 2026-12-05
+
+### Fixed
+
+- **COP against the datasheet** (#569): a COP below the datasheet is shown
+  but no longer judged "well below" when its electricity is ESPAltherma's
+  estimate (no power meter: current × 230 V × power factor 1 + 100 W, often
+  10-40 % above the real draw at low load) or when the unit runs below
+  30 % of its rated output. The text says why and what helps.
+- The datasheet reference drops by the defrost dip around 0-6 °C when the
+  datasheet has no A2 point (9 % at +2 °C, tapering to 0 at -7 and +7 °C)
+  and, above the highest published water temperature, is carried down with
+  Carnot: the same reference as the integration's *COP vs datasheet* sensor.
+
+## [1.7.0] - 2026-11-29
+
+### Added
+
+- **Today** tab (#547): *Expected so far* against the electricity used
+  (the difference in %, orange above, green below), *Expected today* with
+  the forecast's confidence and *Tomorrow* with its COP, from the Heat
+  forecast sensor.
+
+## [1.6.0] - 2026-11-29
+
+### Added
+
+- **Italian** (`language: it`, or Home Assistant in Italian), contributed
+  by a user (#543). The visual editor offers *Italiano*; the card finds its
+  entities when their IDs were created in Italian; the diagnostics
+  download speaks Italian too.
+- Italian verdict lines on every tab and the main advice on Advice (the
+  first Italian texts left them blank or in English).
+
+## [1.5.1] - 2026-11-29
+
+### Fixed
+
+- Home Assistant 2026.8+ device registry: the card finds its heat pump's
+  configuration entry through the device's `config_entry_id` first, the old
+  `config_entries` list only as a fallback. The list is removed in Home
+  Assistant 2027.8 and child devices never have it; the diagnostics
+  download and the services the card calls keep working.
+
 ## [1.5.0] - 2026-11-29
 
 ### Added

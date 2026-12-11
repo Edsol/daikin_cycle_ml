@@ -19,6 +19,8 @@ EXPECTED_SERVICES = {
     "import_datasheet",
     "remove_user_datasheet",
     "set_model_profile",  # #467
+    "notify",  # #574 blueprints
+    "report_action", "set_blueprint_active",  # #574 control
     "assign_legacy_db",
     "archive_legacy_db",
     "export_legacy_db",
@@ -27,6 +29,8 @@ EXPECTED_SERVICES = {
     "rebuild_reports",
     "set_home_profile",  # #495
     "recompute_building",
+    "get_card_setup",  # #588
+    "set_card_settings",
 }
 
 
@@ -49,11 +53,17 @@ def test_nl_json_has_all_services():
     assert set((data.get("services") or {}).keys()) == EXPECTED_SERVICES
 
 
+def test_it_json_has_all_services():
+    data = _load(CC / "translations" / "it.json")
+    assert set((data.get("services") or {}).keys()) == EXPECTED_SERVICES
+
+
 def test_each_service_has_name_and_description():
     for path in [
         CC / "strings.json",
         CC / "translations/en.json",
         CC / "translations/nl.json",
+        CC / "translations/it.json",
     ]:
         data = _load(path)
         for key in EXPECTED_SERVICES:

@@ -2,7 +2,7 @@
 
 Every alert answers two questions for the user: do I need to do
 something, and if not, where can I see what is going on. The texts live
-per language in alert_texts_en / _nl / _fr (same keys, same
+per language in alert_texts_en / _nl / _fr / _it (same keys, same
 placeholders: tests/test_463_alert_messages.py); this module holds what
 is shared: the level of each alert type, the native card it points to,
 and the rendering helpers.
@@ -15,10 +15,10 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from . import alert_texts_en, alert_texts_fr, alert_texts_nl
+from . import alert_texts_en, alert_texts_fr, alert_texts_it, alert_texts_nl
 
-LANGS = ("en", "nl", "fr")
-TEXTS: dict[str, Any] = {"en": alert_texts_en, "nl": alert_texts_nl, "fr": alert_texts_fr}
+LANGS = ("en", "nl", "fr", "it")
+TEXTS: dict[str, Any] = {"en": alert_texts_en, "nl": alert_texts_nl, "fr": alert_texts_fr, "it": alert_texts_it}
 
 LEVEL_INFO = "info"     # no action needed
 LEVEL_WATCH = "watch"   # keep an eye on it
@@ -45,6 +45,8 @@ LEVEL: dict[str, str] = {
     "db_retention_warning": LEVEL_WATCH,
     "kmeans_retrain_stale": LEVEL_INFO,
     "energy_daily_anomaly": LEVEL_WATCH,
+    "blueprint_manual_change": LEVEL_WATCH,
+    "blueprint_hunting": LEVEL_WATCH,
 }
 
 # Where the user sees it: (card, tab, graph or None). Names per language
@@ -69,6 +71,8 @@ SEE: dict[str, tuple[tuple[str, str, str | None], ...]] = {
     "db_retention_warning": (),
     "kmeans_retrain_stale": (),
     "energy_daily_anomaly": (("eff", "today", None),),
+    "blueprint_manual_change": (("eff", "control", None),),
+    "blueprint_hunting": (("eff", "control", None),),
 }
 
 # Context values that are no help to a user as a fact line.
@@ -91,7 +95,7 @@ _EMPTY = (None, "", "—", "None", "unknown", "unavailable")
 
 def resolve_language(options: Mapping[str, Any] | None, ha_language: str | None) -> str:
     """Notification language: English unless the user chose one; "auto"
-    follows the Home Assistant language (en / nl / fr, else English)."""
+    follows the Home Assistant language (en / nl / fr / it, else English)."""
     chosen = str((options or {}).get("notification_language") or "en").lower()
     if chosen in LANGS:
         return chosen
@@ -112,8 +116,8 @@ def fields(template: str) -> set[str]:
 
 
 def localize_number(text: str, language: str) -> str:
-    """Decimal comma for Dutch and French (8.2 -> 8,2)."""
-    return _DECIMAL.sub(",", text) if language in ("nl", "fr") else text
+    """Decimal comma for Dutch, French and Italian (8.2 -> 8,2)."""
+    return _DECIMAL.sub(",", text) if language in ("nl", "fr", "it") else text
 
 
 def fill(template: str, ctx: Mapping[str, Any], language: str) -> str | None:
@@ -151,13 +155,21 @@ def message_parts(alert_type: str, ctx: Mapping[str, Any], language: str) -> dic
         return {"title": alert_type, "level": LEVEL_INFO, "level_text": mod.LEVELS[LEVEL_INFO],
                 "what": "", "todo": "", "see": None, "used": set()}
     what = fill(text["what"], ctx, lang) or text["what_plain"]
+    todo = text["todo"]
+    tv = ctx.get("tuned_values")
+    if "todo_tuned" in text and isinstance(tv, Mapping) and tv:
+        # #625: the wider settings the hunting blueprint gets now
+        names = getattr(mod, "TUNED_NAMES", {})
+        parts = [f"{names[k][0]} {v} {names[k][1]}" for k, v in tv.items() if k in names and v is not None]
+        if parts:
+            todo = text["todo_tuned"].format(tuned=localize_number(", ".join(parts), lang))
     used = fields(text["what"]) if what != text["what_plain"] else set()
     return {
         "title": text["title"],
         "level": LEVEL.get(alert_type, LEVEL_INFO),
         "level_text": mod.LEVELS[LEVEL.get(alert_type, LEVEL_INFO)],
         "what": what,
-        "todo": text["todo"],
+        "todo": todo,
         "see": see_line(alert_type, lang),
         "used": used,
     }

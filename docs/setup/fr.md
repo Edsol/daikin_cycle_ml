@@ -17,7 +17,7 @@ existent aussi en français.
 
 ## 1. Ce qu'il faut
 
-- **Home Assistant** 2026.9 ou plus récent, avec **HACS** ;
+- **Home Assistant** 2026.9 ou plus récent, avec la **Marketplace** (HACS avant Home Assistant 2026.11) ;
 - **ESPAltherma** qui lit votre pompe à chaleur : le capteur unique
   classique (v1, en général `sensor.althermasensors` avec toutes les valeurs
   en attributs) ou les entités séparées d'ESPAltherma v2
@@ -48,7 +48,7 @@ publie votre capteur dans **Outils de développement → États**.
 
 ## 2. Installation
 
-1. **HACS → Intégrations →** cherchez **Daikin Cycle ML** → **Télécharger**.
+1. **Paramètres → Marketplace →** cherchez **Daikin Cycle ML** → **Télécharger**.
    Introuvable ? Ajoutez d'abord `https://github.com/elRadix/daikin_cycle_ml`
    comme dépôt personnalisé (catégorie *Intégration*).
 2. **Redémarrez Home Assistant.**
@@ -124,6 +124,15 @@ Avec le pont MQTT P1/P2 d'Arnold Niessen (sans ESPAltherma) :
    [Your model is not listed](../MODEL_COMPATIBILITY.md#your-model-is-not-listed) (en anglais).
 4. L'assistant continue ensuite comme ci-dessus.
 
+**Modifier des réglages via le pont** ([#603](https://github.com/elRadix/daikin_cycle_ml/issues/603)) : modifier les réglages sur
+site (aussi la loi d'eau 1-00..1-03) et le mode silencieux fonctionne sur
+les hybrides split, peut-être sur les hybrides monobloc EJHA04*, et pas
+sur la plupart ou tous les modèles tout électriques. Le décalage de
+température d'eau fonctionne partout. Le pont ne signale pas une
+modification ignorée : les blueprints n'écrivent les réglages sur site et
+le mode silencieux que sur les unités qui les acceptent. Choisissez le bon
+modèle : le pont ne signale pas le modèle.
+
 ![Étape pont MQTT P1/P2](../images/setup/fr/11-p1p2-map.png)
 
 Activez les compteurs du pont (`switch.<préfixe>_bridge_counter_request_function`)
@@ -153,11 +162,19 @@ par la fin de l'identifiant si un exemple ne correspond pas.
 ## 5. Les cartes
 
 Trois cartes fournies par l'intégration elle-même, sans cartes frontend
-HACS : **Ajouter une carte → cherchez *Daikin*** → Daily summary,
+**Ajouter une carte → cherchez *Daikin*** → Daily summary,
 Efficiency ou Performance. Elles suivent la langue de Home Assistant
 (français compris) et le mode sombre. Après une mise à jour, actualisez le
 navigateur une fois (`Ctrl`+`Shift`+`R` ; dans l'application : tirer vers
 le bas). [Aperçu des cartes](../../dashboard/README.md) (en anglais).
+
+**Prévisions météo.** La prévision de chauffage (cartes Logement,
+Efficiency et Rapports) est bien meilleure avec des prévisions météo ;
+sans elles, les cartes les demandent. Installez l'intégration gratuite
+[Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local) (sans
+compte ni clé API, nuages par heure), ajoutez-la pour votre zone *Maison*
+et choisissez son entité `weather.*` dans Configurer → Profil du logement →
+*Prévisions météo*.
 
 ## 6. Aide
 

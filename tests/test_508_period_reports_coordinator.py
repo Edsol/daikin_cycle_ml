@@ -59,7 +59,8 @@ def test_day_reset_clears_report_accumulators():
     assert c._report_acc_payload() == {"outdoor_sum": 0.0, "outdoor_s": 0.0, "outdoor_min": None,
                                        "outdoor_max": None, "source_fresh_s": 0.0,
                                        "building": coord_mod._building_day.new_acc(),  # #495
-                                       "battery": coord_mod._thermal_battery.new_state()}  # #495 PR 7
+                                       "battery": coord_mod._thermal_battery.new_state(),  # #495 PR 7
+                                       "forecast_hours": {}}  # #547
 
 
 async def test_persist_and_restore_report_accumulators(tmp_path):
@@ -94,7 +95,8 @@ def test_restore_old_payload_without_report_keys():
     assert c._report_acc_payload() == {"outdoor_sum": 0.0, "outdoor_s": 0.0, "outdoor_min": None,
                                        "outdoor_max": None, "source_fresh_s": 0.0,
                                        "building": coord_mod._building_day.new_acc(),  # #495
-                                       "battery": coord_mod._thermal_battery.new_state()}  # #495 PR 7
+                                       "battery": coord_mod._thermal_battery.new_state(),  # #495 PR 7
+                                       "forecast_hours": {}}  # #547
 
 
 @pytest.mark.parametrize(("opts", "month"), [
@@ -124,6 +126,42 @@ async def test_build_reports_and_backfill_once(tmp_path):
         seasons = await store.fetch_periods(db._require(), "season")
         assert seasons and all(s["first_day"][5:7] == "09" for s in seasons)
         assert await c._maybe_backfill_reports() is False      # once only
+    finally:
+        await db.async_close()
+        await asyncio.sleep(0.05)
+
+
+async def test_startup_catches_up_day_reports_after_the_update(tmp_path):
+    """Reported: after the update the Day period of the Reports card stayed
+    empty ("Nog geen rapport") although the card says the first reports are
+    built right after the update. The backfill marker of #508 was set, so a
+    restart only refreshed the summary; the day reports of #542 and any
+    missed night waited for 03:00. Now a restart catches up."""
+    from custom_components.daikin_cycle_ml.storage import report_builder as rb
+    from custom_components.daikin_cycle_ml.storage import report_query as rq
+    db = await _mk_db(tmp_path)
+    try:
+        c = _coord(db)
+        c.async_refresh_report_summary = AsyncMock()
+        days = [time.strftime("%Y-%m-%d", time.localtime(time.time() - n * 86400)) for n in (6, 5, 4)]
+        for day in days:
+            await db.async_set_model_state(f"energy_acc.{day}", {"day": day, "heating_el_kwh": 1.0, "heating_th_kwh": 4.0})
+        await c._maybe_backfill_reports()                       # the backfill of an earlier version
+        # state as left by a version before the day reports (#542), built days ago
+        conn = db._require()
+        await conn.execute("DELETE FROM period_reports WHERE period_type = 'day'")
+        await conn.commit()
+        state = await db.async_get_model_state(rb.REPORTS_STATE_KEY)
+        await db.async_set_model_state(rb.REPORTS_STATE_KEY, {k: v for k, v in state.items() if k != "day_periods"} | {"last_day": days[0]})
+        assert await rq.available_keys(conn, "day") == []
+        assert await c._maybe_backfill_reports() is False       # the marker stays: no full rebuild
+        assert sorted(await rq.available_keys(conn, "day")) == days
+        assert (await db.async_get_model_state(rb.REPORTS_STATE_KEY))["day_periods"] is True
+        # up to date: a restart only refreshes the summary
+        with patch.object(coord_mod._report_builder, "build_reports") as spy:
+            await c._maybe_backfill_reports()
+            spy.assert_not_called()
+        c.async_refresh_report_summary.assert_awaited()
     finally:
         await db.async_close()
         await asyncio.sleep(0.05)

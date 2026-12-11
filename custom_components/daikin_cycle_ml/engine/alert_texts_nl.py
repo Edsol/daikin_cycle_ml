@@ -11,7 +11,7 @@ WORDS = {"see": "Bekijk:", "or": " · of ", "test": "TEST"}
 
 CARDS = {"eff": "Rendement-kaart", "daily": "Dagoverzicht-kaart"}
 TABS = {
-    "eff": {"live": "Live", "today": "Vandaag", "eff": "Rendement", "curve": "Stooklijn", "advice": "Advies"},
+    "eff": {"live": "Live", "today": "Vandaag", "eff": "Rendement", "curve": "Stooklijn", "advice": "Advies", "control": "Regeling"},
     "daily": {"today": "Vandaag", "overview": "Overzicht", "quality": "Kwaliteit", "cycles": "Cycli",
               "duration": "Duur", "events": "Events"},
 }
@@ -135,6 +135,19 @@ ALERTS = {
         "what_plain": "Het stroomverbruik van vandaag ligt ver boven je gewone dag.",
         "todo": "Vaak een koude dag, een hogere kamertemperatuur, extra warmtapwater of de backup-heater. Geldt geen van deze, bekijk dan de grafieken van vandaag.",
     },
+    "blueprint_manual_change": {
+        "title": "Handmatig gewijzigd terwijl een blueprint regelt",
+        "what": "{entity} is handmatig gewijzigd ({old} → {new}) terwijl de automatisering {automation} het regelt.",
+        "what_plain": "Een instelling die een blueprint regelt is handmatig gewijzigd.",
+        "todo": "De blueprint kan het bij zijn volgende stap terugdraaien en zijn oordeel is niet meer betrouwbaar. Pas liever de instellingen van de blueprint aan (Instellingen > Automatiseringen), of zet de automatisering uit zolang je de warmtepomp zelf regelt.",
+    },
+    "blueprint_hunting": {
+        "title": "Blueprint draait zichzelf steeds terug",
+        "what": "De automatisering {automation} draait zijn eigen wijzigingen steeds terug ({count} keer in de laatste een à twee dagen).",
+        "what_plain": "Een blueprint draait zijn eigen wijzigingen steeds terug.",
+        "todo": "De kamer heeft meer tijd nodig om te reageren dan de blueprint geeft. Verhoog de wachttijd of de minimale aan- / uittijd, of maak de dode zone of hysterese breder; de voorgestelde waarden staan op de regeling-sensor.",
+        "todo_tuned": "Daikin Cycle ML heeft de voorgestelde instellingen voor deze automatisering ruimer gemaakt: {tuned}. Met \"Gebruik de instellingen van het huis\" aan neemt de blueprint ze over vanaf de volgende run; anders: Synchroniseer in de Rendement-kaart → Regeling.",
+    },
 }
 
 # Titles of the two messages built outside build_rich_alert
@@ -148,3 +161,6 @@ KMEANS_REASONS = {
     "no_db": "De database van de integratie is niet geladen. Herstart Home Assistant.",
     None: "Het wekelijkse leren is niet gelopen. Herstart Home Assistant.",
 }
+
+# #625: names of the settings a hunting blueprint gets wider
+TUNED_NAMES = {'cooldown_h': ('wachttijd', 'u'), 'deadband_k': ('dode zone', 'K'), 'hysteresis_k': ('hysterese', 'K'), 'min_on_min': ('minimale aantijd', 'min'), 'min_off_min': ('minimale uittijd', 'min'), 'guard_hysteresis_k': ('hysterese', 'K'), 'guard_min_hold_min': ('minimale houdtijd', 'min')}

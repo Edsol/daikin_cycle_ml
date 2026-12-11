@@ -13,7 +13,7 @@ body:
 
         Before you submit:
         - Search [existing issues](https://github.com/elRadix/daikin_cycle_ml/issues)
-        - Update to the [latest version](https://github.com/elRadix/daikin_cycle_ml/releases/latest) via HACS
+        - Update to the [latest version](https://github.com/elRadix/daikin_cycle_ml/releases/latest) via the Marketplace
 
   - type: checkboxes
     id: preflight
@@ -22,7 +22,7 @@ body:
       options:
         - label: I searched existing issues and discussions
           required: true
-        - label: I am running the latest version via HACS
+        - label: I am running the latest version via the Marketplace
           required: true
         - label: I will attach a diagnostics file (or a SQL extract below)
           required: true
@@ -39,6 +39,8 @@ body:
         - "Native card: Daily summary"
         - "Native card: Efficiency"
         - "Native card: Performance / model profile"
+        - "Native card: Reports"
+        - "Native card: Building"
         - "YAML dashboard card"
         - "Heating-curve advice"
         - "Setup, options, model choice"
@@ -78,16 +80,16 @@ body:
       label: Daikin Cycle ML version
       description: >
         Settings -> Devices & Services -> Daikin Cycle ML (the version is
-        shown on the entry), or HACS -> Daikin Cycle ML. The list is
+        shown on the entry), or Settings -> Marketplace -> Daikin Cycle ML. The list is
         updated with every release.
       options:
         # VERSIONS:BEGIN (tools/sync_issue_template.py)
-        - "1.33.0 (latest)"
-        - "1.32.0"
-        - "1.31.0"
-        - "1.30.1"
-        - "1.30.0"
-        - "1.29.1"
+        - "1.40.1 (latest)"
+        - "1.40.0"
+        - "1.39.0"
+        - "1.38.0"
+        - "1.37.0"
+        - "1.36.1"
         - "Older (type the exact version under Anything else)"
         # VERSIONS:END
     validations:

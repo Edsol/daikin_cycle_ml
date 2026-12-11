@@ -1,8 +1,8 @@
 """Building services (#495): set_home_profile and recompute_building.
 
 ``set_home_profile`` writes the home profile into the entry's options, the
-same place Configure → Home profile writes it (a change reloads the
-integration, as saving Configure does). Fields left out keep their value;
+same place Configure → Home profile writes it; a change reloads the
+integration, as saving Configure does (#571). Fields left out keep their value;
 ``null`` clears one. ``recompute_building`` fills days that still miss
 building values from the history kept, and refits the heat loss now.
 """
@@ -16,6 +16,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 
+from .config_flow import NEEDS_MANUAL_RELOAD
 from .const import (
     BUILD_PERIODS,
     CONF_BUILD_PERIOD,
@@ -25,6 +26,7 @@ from .const import (
     CONF_HEATING_SYSTEM,
     CONF_HOME_TYPE,
     CONF_OUTDOOR_SENSOR,
+    CONF_WEATHER_ENTITY,
     CONF_REF_INDOOR_C,
     CONF_ROOM_SOURCE,
     CONF_SCREED_CM,
@@ -56,6 +58,7 @@ SCHEMA_SET_HOME_PROFILE = vol.Schema({
     vol.Optional(CONF_CALC_HEAT_LOSS_W): _range(0, 40000),
     vol.Optional(CONF_OUTDOOR_SENSOR): vol.Any(None, vol.Match(r"^sensor\.[a-z0-9_]+\Z")),
     vol.Optional(CONF_ROOM_SOURCE): vol.Any(None, vol.In(ROOM_SOURCES)),
+    vol.Optional(CONF_WEATHER_ENTITY): vol.Any(None, vol.Match(r"^weather\.[a-z0-9_]+\Z")),  # #547
 })
 
 SCHEMA_RECOMPUTE_BUILDING = vol.Schema({vol.Optional("entry_id"): str})
@@ -85,6 +88,11 @@ async def _handle_set_home_profile(hass: HomeAssistant, call: ServiceCall) -> di
     new = merge_profile(dict(entry.options or {}), dict(call.data))
     if new != dict(entry.options or {}):
         hass.config_entries.async_update_entry(entry, options=new)
+        # #571: only the Configure flow reloads by itself (the options
+        # listener is registered on old HA only): without a reload the
+        # coordinator keeps its old options and the card its old profile.
+        if not NEEDS_MANUAL_RELOAD:  # pragma: no branch - True only before OptionsFlowWithReload
+            hass.config_entries.async_schedule_reload(entry.entry_id)
     return {"profile": {k: new.get(k) for k in HOME_PROFILE_KEYS}}
 
 

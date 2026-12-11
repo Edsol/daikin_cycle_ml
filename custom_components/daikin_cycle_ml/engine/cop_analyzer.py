@@ -153,6 +153,7 @@ class StooklijnAdvies:
     reason: str = ''
     offset_delta_c: float = 0.0
     slope_delta: float | None = None
+    outdoor: float | None = None
 
 
 def parse_global_cop_attrs(attrs: dict[str, Any] | None) -> CopSample | None:
@@ -219,6 +220,11 @@ def _avg(xs: list[float]) -> float | None:
 _LEGACY: Any = object()
 
 
+# #582: a room that stayed above the comfort maximum on recent days asks for
+# a cooler curve, whatever the COP history of the band says
+OVERHEAT_NO_OVERRIDE = ('no_recent_heating', 'unit_tracking_behind')
+
+
 def analyze_stooklijn(
     samples: list[CopSample],
     comfort_min: float = 20.0,
@@ -229,8 +235,94 @@ def analyze_stooklijn(
     comfort_max: float = 24.0,
     rt_setpoint: float | None = None,
     tracking_lwt: Any = _LEGACY,
+    overheat_k: float | None = None,
+    room_settled: bool = True,
 ) -> StooklijnAdvies:
-    """Heating-curve advice.
+    """Heating-curve advice. ``overheat_k`` (#582): how far the room's day
+    mean stayed above ``comfort_max`` on the last days while the unit heated.
+    ``room_settled`` (#623): ``indoor_avg`` is a mean over a time frame; only
+    then may the room alone move the curve (see ``_room_override``)."""
+    advies = _analyze_stooklijn(
+        samples, comfort_min, indoor_avg, now=now, setpoint_lwt=setpoint_lwt,
+        comfort_max=comfort_max, rt_setpoint=rt_setpoint, tracking_lwt=tracking_lwt,
+    )
+    advies = _overheat_override(advies, overheat_k, indoor_avg, comfort_min, setpoint_lwt)
+    if room_settled:
+        _room_override(advies, indoor_avg, comfort_min, comfort_max, setpoint_lwt)
+    return advies
+
+
+ROOM_STEP_K = 0.5          # #623: 1 K of curve per 0.5 K of settled room error
+ROOM_WARM_K = 1.0          # lower from 1 K too warm (the card's r_warm), raise
+                           # from ROOM_OK_K too cold (the card's r_cool)
+ROOM_OVERRIDE_FROM = ('keep', 'raise_lwt')
+
+
+def _set_step(advies: StooklijnAdvies, step: int, setpoint_lwt: float | None, reason: str) -> None:
+    advies.state = 'lower_lwt' if step < 0 else 'raise_lwt'
+    advies.reason = reason
+    advies.step_c = abs(step)
+    advies.delta_c = float(step)
+    advies.doel_setpoint = round(setpoint_lwt + step, 1) if setpoint_lwt is not None else None
+    advies.besparing_cop_pct = min(abs(step) * 2.0, 15.0) if step < 0 else 0.0
+    advies.comfort_impact = round(step * K_EMIT_DEFAULT, 2)
+    advies.offset_delta_c = advies.delta_c
+    advies.slope_delta = _slope_delta(advies.delta_c, advies.outdoor)
+
+
+def _room_override(advies: StooklijnAdvies, indoor_avg: float | None, comfort_min: float,
+                   comfort_max: float, setpoint_lwt: float | None) -> None:
+    """#623 (HVAC): the room against its own setpoint, over a settled time frame.
+
+    The bucket comparison above only moves the curve when the target differs
+    from what the unit ran before in this weather: a room that sits 1 K too
+    warm (or too cold) on a curve equal to its history stayed "keep"
+    forever. A room mean more than ROOM_WARM_K above its setpoint lowers the
+    curve (1 K per 0.5 K, at most LWT_STEP_MAX), also while the water is
+    below its target (the room is warm anyway). A room mean more than
+    ROOM_OK_K below raises it only when the water was judged to reach its
+    target (tracking measured and within tolerance): a unit that is behind,
+    still warming up or holding back is not helped by a higher target.
+    """
+    err = advies.err_indoor
+    if err is None or indoor_avg is None or advies.huidige_lwt is None or advies.reason == 'no_recent_heating':
+        return
+    step = int(min(LWT_STEP_MAX, max(LWT_STEP_MIN, round(abs(err) / ROOM_STEP_K))))
+    if err < -ROOM_WARM_K and indoor_avg >= comfort_min and (
+            advies.state in ROOM_OVERRIDE_FROM or (advies.state == 'lower_lwt' and advies.step_c < step)):
+        _set_step(advies, -step, setpoint_lwt, 'room_above_setpoint')
+        return
+    te = advies.tracking_error
+    if (err > ROOM_OK_K and indoor_avg < comfort_max and advies.state == 'keep'
+            and advies.reason in ('within_deadband', 'low_confidence', 'comfort_ceiling_reached', 'insufficient_samples', '')
+            and te is not None and abs(te) <= LWT_TRACKING_TOLERANCE):
+        _set_step(advies, step, setpoint_lwt, 'room_below_setpoint')
+
+
+def _overheat_override(advies: StooklijnAdvies, overheat_k: float | None, indoor_avg: float | None,
+                       comfort_min: float, setpoint_lwt: float | None) -> StooklijnAdvies:
+    """#582: the room's day mean above the comfort maximum lowers the curve."""
+    if (overheat_k is None or overheat_k <= 0 or advies.state not in ('keep', 'raise_lwt')
+            or advies.huidige_lwt is None or advies.reason in OVERHEAT_NO_OVERRIDE
+            or (indoor_avg is not None and indoor_avg < comfort_min)):
+        return advies
+    step = int(min(LWT_STEP_MAX, max(LWT_STEP_MIN, round(overheat_k / K_EMIT_DEFAULT))))
+    _set_step(advies, -step, setpoint_lwt, 'room_too_warm')
+    return advies
+
+
+def _analyze_stooklijn(
+    samples: list[CopSample],
+    comfort_min: float = 20.0,
+    indoor_avg: float | None = None,
+    *,
+    now: float | None = None,
+    setpoint_lwt: float | None = None,
+    comfort_max: float = 24.0,
+    rt_setpoint: float | None = None,
+    tracking_lwt: Any = _LEGACY,
+) -> StooklijnAdvies:
+    """Heating-curve advice from the COP history of the outdoor band.
 
     ``tracking_lwt`` (#415): the LWT measured at the same moment as
     ``setpoint_lwt``. The coordinator passes the live R1T while the
@@ -264,6 +356,7 @@ def analyze_stooklijn(
     current_bucket = bucket_for_outdoor(recent.outdoor)
     advies.bucket = current_bucket
     advies.huidige_lwt = recent.lwt
+    advies.outdoor = recent.outdoor
     bucket_samples = grouped.get(current_bucket, [])
     advies.samples = len(bucket_samples)
     advies.betrouwbaarheid = min(len(bucket_samples) / 10.0, 1.0)
@@ -401,6 +494,26 @@ def _bucket_sort_key(k: str) -> int:
         return -10
     m = re.match(r'(-?\d+)', k)
     return int(m.group(1)) if m else 0
+
+
+FLAT_CURVE_MIN_SPAN_K = 10.0   # #582: outdoor span of the bands compared
+FLAT_CURVE_MAX_LWT_K = 2.0     # LWT change over that span that reads as flat
+FLAT_CURVE_MIN_N = 20
+
+
+def curve_flatness(buckets: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """#582: a weather curve lowers the flow temperature as it gets milder. The
+    same LWT from frost to mild weather (a fixed flow temperature or a flat
+    curve) overheats the house on mild days."""
+    pts = sorted((_bucket_sort_key(k), float(v['lwt'])) for k, v in buckets.items()
+                 if isinstance(v, dict) and isinstance(v.get('lwt'), (int, float))
+                 and (v.get('n') or 0) >= FLAT_CURVE_MIN_N and k != 'unknown')
+    if len(pts) < 3 or pts[-1][0] - pts[0][0] < FLAT_CURVE_MIN_SPAN_K:
+        return None
+    lwts = [lwt for _, lwt in pts]
+    spread = round(max(lwts) - min(lwts), 1)
+    return {'flat': spread <= FLAT_CURVE_MAX_LWT_K, 'lwt_spread_c': spread,
+            'outdoor_span_k': pts[-1][0] - pts[0][0]}
 
 
 def bucket_summary(

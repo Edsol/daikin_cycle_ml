@@ -41,6 +41,9 @@ TO_REDACT: set[str] = {  # # DIAG-V1224
     "latitude", "longitude", "elevation",
     # #495: the home profile's size of the house stays private
     "floor_area_m2", "calc_heat_loss_w",
+    # #570: the same values as entity attributes (building peak load /
+    # specific load); the difference to the installer's value gives it away
+    "installer_calc_w", "installer_diff_pct",
 }
 
 _NOTIFY_SERVICE_RE = re.compile(r"\bnotify\.[A-Za-z0-9_]+\b")  # # DIAG-V1224
@@ -108,6 +111,40 @@ async def _building_last7(conn: Any) -> list[dict[str, Any]]:
             for r in rows]
 
 
+_EXPECT_KEYS = ("reason", "t_out", "t_in", "ua_day_w_k", "ua_day_reason", "heat_need_kwh", "heat_kwh",
+                "cop_expected", "el_expected_kwh", "el_kwh", "el_basis", "el_delta_pct",
+                "forecast_el_kwh", "forecast_error_pct", "forecast_source")
+_FIT_KEYS = ("published", "reason", "ua_w_k", "sigma_w_k", "gains_w", "solar_w", "r2", "valid_days",
+             "reconstructed_days", "rejected", "t_in_mean", "t_out_range")
+
+
+def _forecast_models(coord: Any) -> dict[str, Any] | None:
+    """#547: the models today's heat forecast uses (fit, COP bands, hot water, quality)."""
+    m = getattr(coord, "_expect_models", None)
+    if not isinstance(m, dict):
+        return None
+    fit = m.get("fit") or {}
+    return {"fit": {k: fit.get(k) for k in _FIT_KEYS}, "cop_bands": m.get("cop"), "dhw": m.get("dhw"),
+            "recent": m.get("recent"), "sun_clear_h": m.get("sun_clear_h"),
+            "weather": {k: (getattr(coord, "_weather", None) or {}).get(k) for k in ("entity", "ts", "ok_ts", "error")}}
+
+
+async def _expect_last14(conn: Any) -> list[dict[str, Any]]:
+    """#547: each recent day's expected values and why a day was not judged
+    (the failed checks of the whole day and per mode)."""
+    first = time.strftime("%Y-%m-%d", time.localtime(time.time() - 14 * 86400))
+    rows = await _report_store.fetch_days(conn, first, time.strftime("%Y-%m-%d"))
+    by_day: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        d = by_day.setdefault(r["day"], {"day": r["day"], "checks": {}})
+        if r["checks"]:
+            d["checks"][r["mode"]] = r["checks"]
+        if r["mode"] == "all":
+            exp = (r.get("data") or {}).get("expect") or {}
+            d.update({k: exp.get(k) for k in _EXPECT_KEYS})
+    return [by_day[k] for k in sorted(by_day)]
+
+
 async def _reports_summary(coord: Any) -> dict[str, Any]:
     """#508: period-report counts, the last build and the last month."""
     db = getattr(coord, "db", None)
@@ -122,6 +159,8 @@ async def _reports_summary(coord: Any) -> dict[str, Any]:
         out["backfill"] = await db.async_get_model_state(REPORTS_BACKFILL_MARKER)
         out["counts"] = await _report_store.counts(db._require())
         out["building_day_last7"] = await _building_last7(db._require())  # #495
+        out["forecast_models"] = _forecast_models(coord)  # #547
+        out["expect_last14"] = await _expect_last14(db._require())  # #547
     except Exception:
         _LOGGER.debug("diagnostics: period reports failed")
     return out
@@ -503,6 +542,24 @@ def _power_meter(coord: Any) -> dict[str, Any] | None:
     return pm if isinstance(pm, dict) else None
 
 
+def _lwt_trim_snapshot(coord: Any) -> dict[str, Any]:
+    """#596: the forecast trim advice and the 7-day shadow summary."""
+    from .control import tracker_of
+    from .engine import control_tracker as _ct
+    from .engine import weather_forecast as _wf
+    adv = getattr(coord, "lwt_trim_advice", None)
+    out: dict[str, Any] = {"advice": dict(adv) if isinstance(adv, dict) else None}
+    w = getattr(coord, "_weather", None)
+    if isinstance(w, dict) and w.get("rows"):
+        # the shift to the local outdoor sensor and the first hours, given and aligned
+        out["forecast_alignment"] = _wf.alignment(w, time.time())
+    tracker = tracker_of(coord)
+    if tracker is not None:
+        out["shadow_7d"] = _ct.shadow_summary(tracker.state, time.time())
+        out["shadow_rows"] = len(tracker.state.get("shadow") or [])
+    return out
+
+
 def _cop_cross_check(coord: Any, snap: Any) -> dict[str, Any]:
     """#408 D: COP used vs measured (flow x dT / power) vs ESPAltherma.
 
@@ -583,6 +640,11 @@ def _runtime_check(coord: Any, snap: Any, now: float | None = None) -> dict[str,
     }
 
 
+def _slow_db_ops(db: Any) -> list[dict[str, Any]]:
+    ops = getattr(db, "slow_ops", None)
+    return [dict(o) for o in ops] if isinstance(ops, list) else []
+
+
 def _int_or_zero(v: Any) -> int:
     """#353: tolerate mocks / missing attributes in diagnostics."""
     return int(v) if isinstance(v, int) and not isinstance(v, bool) else 0
@@ -602,6 +664,8 @@ def _coordinator_timing(coord: Any) -> dict[str, Any]:  # DIAG-V1224B
             getattr(coord, "_tick_duration_max_phases", {}) or {}
         ),
         "uptime_s": None,
+        # #570: steps that outran their tick budget, with their full duration
+        "late_tasks": {k: dict(v) for k, v in (getattr(coord, "_late_tasks", None) or {}).items()},
     }
     if durations:
         s = sorted(durations)
@@ -820,6 +884,9 @@ async def async_get_config_entry_diagnostics(
             # #353 A3c: cop samples waiting after a lock + last VACUUM.
             "pending_cop_samples": _int_or_zero(getattr(db, "pending_cop_samples", 0)),
             "last_vacuum": dict(getattr(db, "last_vacuum", {}) or {}),
+            # #605: calls that held the connection >= 2 s (busy_at_start
+            # empty = it found the DB free: the holder, not a waiter)
+            "slow_ops": _slow_db_ops(db),
         },
         "detector": _detector_snapshot(coord),
         "features": await _features_db(coord),
@@ -850,6 +917,10 @@ async def async_get_config_entry_diagnostics(
         "coordinator_timing": _coordinator_timing(coord),
         "transitions": _detector_transitions(coord),
         "repairs": _repairs_snapshot(hass),
+        "lwt_trim_forecast": _lwt_trim_snapshot(coord),
     }
+    # #570: redact the keys everywhere, not only in the entry: the home
+    # profile is repeated in entity attributes
+    result = async_redact_data(result, TO_REDACT)
     result = _redact_strings_recursive(result)  # MYPY-FIX-V1224
     return cast(dict[str, Any], result)

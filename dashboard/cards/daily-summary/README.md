@@ -19,7 +19,7 @@ A one-page multi-day summary: quality, cycles, run length and events over the la
 | Quality per day | Line chart with dynamically colored segments (green / orange / red) |
 | Cycles per day | Stacked bars per mode (heating / DHW / cooling) with average line |
 | Duration per day | Stacked bars in hours with dynamic cap |
-| Events per day | BUH and defrost events on a shared time axis |
+| Events per day | BUH and defrost events on a shared time axis; the chips show the mean per day (#569) |
 
 ---
 
@@ -120,7 +120,7 @@ mode. The header shows the heat pump model, family and power. Details:
 
 ### Requirements
 
-HACS frontend cards (install via **HACS → Frontend**):
+Frontend cards (install via **Settings → Marketplace** (HACS before Home Assistant 2026.11)):
 
 | Card | Purpose |
 |---|---|
@@ -136,7 +136,7 @@ Integration:
 
 ### Step 1: Install the frontend cards
 
-Via **HACS → Frontend → Explore & Download Repositories**:
+Via **Settings → Marketplace**:
 
 - `custom-cards/stack-in-card`
 - `custom-cards/button-card`
@@ -302,5 +302,6 @@ Retention: cycles 90 d (prod 365) · daily summary permanent · COP samples
 
 ## License
 
-MIT — free to use, modify, and share. Part of the
-[Daikin Cycle ML](https://github.com/elRadix/daikin_cycle_ml) integration.
+Free for personal, educational and non-commercial use under the
+[Daikin Cycle ML license](https://github.com/elRadix/daikin_cycle_ml/blob/main/LICENSE).
+Part of the [Daikin Cycle ML](https://github.com/elRadix/daikin_cycle_ml) integration.

@@ -36,13 +36,15 @@ from ..const import (
 # (indoor-code pattern, {size: candidate model keys}, series label)
 # The pattern captures the indoor size; the series letter after the size
 # (or after the tank / ECH2O part: S18, SU23, P30, ...) selects the range.
-_TANK = r"(?:S\d{2}|SU\d{2}|P\d{2})?"
+# #558: the tank part can be one digit too (ETVX12S3EJ9W)
+_TANK = r"(?:S\d{1,2}|SU\d{2}|P\d{2})?"
 _INDOOR_RULES: list[tuple[re.Pattern[str], dict[str, list[str]], str]] = [
     # Altherma 3 R split, E series: EHBH/EHBX (wall), EHVH/EHVX/EHVZ
-    # (floor-standing), EHSH/EHSX(B) (ECH2O) + ERGA04-08EAV3
+    # (floor-standing), EHSH/EHSX(B) (ECH2O) + ERGA04-08EAV3 / ERGA08EVH7
+    # (#573: EHBH08EF6V + ERGA08EVH7)
     (
         re.compile(r"^[ER]H[BVS][HXZ]B?(04|08)" + _TANK + r"E"),
-        {"04": ["erga04eav3"], "08": ["erga06eav3", "erga08eav3"]},
+        {"04": ["erga04eav3"], "08": ["erga06eav3", "erga08eav3", "erga08evh7"]},
         "Altherma 3 R (ERGA E)",
     ),
     # Altherma 3 H MT, E series 8-12 kW: ETB/ETV/ETVZ/ETS + EPRA
@@ -142,6 +144,12 @@ def _outdoor_key(token: str) -> tuple[str, str] | None:
     for key in sorted(choices + list(MODEL_ALIASES), key=len, reverse=True):
         if low.startswith(key):
             return MODEL_ALIASES.get(key, key), "alias"
+    # #615: a code without its suffix (EHYHBH08AA from the label, without
+    # V3) resolves when every known code it starts matches one model
+    if len(low) >= 8:
+        hits = {MODEL_ALIASES.get(key, key) for key in choices + list(MODEL_ALIASES) if key.startswith(low)}
+        if len(hits) == 1:
+            return hits.pop(), "alias"
     for pat, tmpl in _MONOBLOC_RULES:
         m = pat.match(token)
         if m:  # every template yields a model key (pinned by the tests)

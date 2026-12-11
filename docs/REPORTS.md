@@ -30,6 +30,159 @@ Per mode (heating, hot water, cooling) and for the whole heat pump
 | Weather | Degree days in every scheme ([§5](#5-degree-days)), COP per 2 K outdoor band |
 | Events | Backup-heater minutes, defrosts and defrost time, alerts per type, ML anomalies |
 | Coverage | Days in the period, days recorded, days with running, days that passed the checks, failed checks per type |
+| Expected (`all`, `expect`) | The house's heat loss over the period (UA, W/K), heat needed against the heat delivered, expected electricity against the actual, and the forecast's error and hit rate ([§1.1](#11-expected-against-actual)) |
+
+### 1.1 Expected against actual
+
+Every finished day is judged with the 120 days before it only, the way it
+would have been judged that night ([#547](https://github.com/elRadix/daikin_cycle_ml/issues/547)):
+
+- **Heat loss of the day** (`ua_day_w_k`): the day's space heat against the
+  room minus outdoor temperature, with the internal and sun gains of the
+  [heat-loss fit](BUILDING.md#4-how-the-heat-loss-ua-is-measured). Days the
+  fit does not accept get a reason (`ua_day_reason`).
+- **Heat needed** (`heat_need_kwh`): what the fit says the house needed at
+  that day's room, outdoor temperature and sun, against the heating heat
+  (`heat_delta_pct`). Needs a published heat loss.
+- **Expected electricity** (`el_expected_kwh`): that heat at the COP the
+  heat pump reached at the same outdoor temperature on earlier days, plus
+  the hot-water electricity of the same weekday (last 8 weeks). The COP per
+  2 K band comes from the meter (days whose heating energy passed the
+  checks, at least 3 per band). Bands the meter does not cover (often the
+  cold ones) come from the hourly COP of `cop_hourly`, scaled by the ratio
+  of meter to hourly COP over the bands both have (`src: hourly`, `scale`).
+  Linear between band centres. Against the day's electricity:
+  `el_delta_kwh`, `el_delta_pct`.
+- **Forecast** (`forecast_el_kwh`, `forecast_error_pct`): the same model
+  fed with the day before (its outdoor and room temperature and sun), so it
+  only knows what was known at midnight (`forecast_source: persistence`).
+  An optional weather forecast replaces it later.
+  A logged weather forecast is scored whenever the day's energy is valid,
+  also on a day without an expectation (`no_fit`).
+
+A day is not judged (`reason`) without a published heat loss (`no_fit`),
+without an outdoor temperature (`no_temperature`), without COP history at
+that temperature (`no_cop_history`), with cooling (`cooling`) or when its
+heating energy failed the checks (`checks`). When only the hot water failed
+a check, the day is judged on heating alone (`el_basis: heating`: heating
+electricity against the expected heating electricity). A period adds up the judged days:
+UA weighted by the temperature difference, the sums of needed, delivered,
+expected and actual energy, and for the forecast the mean absolute error
+(`forecast_wape_pct`), the bias and the share of days within 15 %
+(`forecast_hit_pct`). The comparison ([§4](#4-comparing-periods)) shows the
+change of UA, of the electricity against expected and of the forecast
+error, without a verdict.
+
+Existing history is filled once after the update (frozen days and periods
+get the block added; their measured values do not change).
+
+### 1.2 The heat forecast sensor
+
+`sensor.daikin_cycle_ml_heat_forecast` applies the same models (from the
+days before today) to today as it goes:
+
+- **So far**: every hour at its own measured outdoor temperature, the room
+  and the sun so far, plus the hot water: what the heat pump should
+  have used by now (`expected_so_far_kwh`), against what it used
+  (`actual_so_far_kwh`, `delta_kwh`, `delta_pct`). Hot water runs at its
+  own hours: what the tank already used today (up to a normal day's) is
+  expected so far, and the rest of the day expects only what is left, so a
+  tank heated at night no longer reads as "above expected" in the morning
+  ([#605](https://github.com/elRadix/daikin_cycle_ml/issues/605)).
+- **Today** (the state): so far plus the rest of the day at the latest
+  hour's outdoor temperature.
+- **Tomorrow**: a whole day at today's outdoor mean, yesterday's sun and
+  tomorrow's weekday for hot water (`tomorrow_el_kwh`, `tomorrow_cop`).
+- **Minimum output**: a unit that ran almost without stopping (mean duty
+  90 % or more over the last days) cannot deliver less than its learned
+  output at minimum compressor speed. On mild days that output is the
+  floor of every hour so far, the rest of today and tomorrow;
+  `min_output_floor` says where it applied.
+- **Quality**: the error of the day-ahead forecasts of the last 14 days
+  (`forecast_error_pct`, the mean absolute error; `forecast_hit_pct`, days
+  within 15 %) gives `confidence`: high up to 10 %, medium up to 25 %, else
+  low; low with fewer than 7 judged days; `learning` (state unknown) until
+  the heat loss is published and the COP has history.
+
+The hours are kept with the day's other accumulators and survive a
+restart. `hourly` is not written to the recorder.
+
+On the cards: the Reports card's *Heat loss & forecast* tab, *Today so far*
+on the Building card's Live tab and the Efficiency card's Today tab.
+
+| Reports | Building | Efficiency |
+|---|---|---|
+| ![Reports card, Heat loss and forecast tab](images/forecast/reports-forecast.png) | ![Building card, Today so far](images/forecast/building-today.png) | ![Efficiency card, Today tab with the expected values](images/forecast/efficiency-today.png) |
+
+### 1.3 With a weather forecast
+
+Configure → Home profile → *Weather forecast* (`weather_entity`): any
+`weather.*` entity with an hourly forecast (Met.no, Open-Meteo, the
+integration of your weather service). The integration reads
+`weather.get_forecasts` (type `hourly`) once an hour.
+
+Without one, the Building (Live), Efficiency (Today) and Reports
+(Forecast) cards show a note asking for it (#585), and the forecast
+repeats today's weather: in a warming or cooling week that is 20-25 % off
+every day.
+
+**Recommended: [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local)**
+(`open_meteo_local`), the best free source for this forecast:
+
+- free, no account and no API key (Open-Meteo's public forecast);
+- an hourly forecast **with cloud coverage**, which the sun term below
+  uses (the built-in Open-Meteo integration has no cloud coverage, so the
+  sun is never taken off a cloudy day);
+- days follow your local calendar day, the same day the reports use;
+  refreshed every 15 minutes; up to 16 days ahead;
+- open source (Apache-2.0); needs Home Assistant 2026.11 or later and
+  internet access to `api.open-meteo.com`.
+
+Setup:
+
+1. Install *Open-Meteo Enhanced* as its README describes (Home Assistant
+   the Marketplace), restart Home Assistant.
+2. Settings → Devices & services → Add integration → *Open-Meteo
+   Enhanced* → choose the zone of your house (*Home*). It creates one
+   `weather.*` entity for that zone.
+3. Daikin Cycle ML → Configure → Home profile → *Weather forecast*: pick
+   that entity.
+
+The card note disappears on the next update; `heat_forecast` reads
+`source: forecast` within the hour. If the entity cannot be read, the
+cards say so (`weather_error`) and the forecast falls back to today's
+weather. What the forecast does with it:
+
+- **Rest of today** and **tomorrow** use the forecast hours, each at its
+  own temperature and COP; hours the forecast does not cover count at its
+  mean. A window needs 75 % of its hours, else the persistence forecast is
+  used.
+- **Sun**: the sunniest of the last 14 days stands in for a clear day; the
+  forecast's cloud cover takes up to three quarters of it away
+  (`tomorrow_sun_h`, `tomorrow_cloud_pct`).
+- `source` reads `forecast`; `weather_entity` and `weather_error` (the last
+  read's problem, if any) are attributes. A failed read keeps the last good
+  forecast for 3 hours.
+- **Day-ahead log**: after each read, tomorrow's forecast is stored as
+  `forecast_log.<day>`. The last one made before the day began judges that
+  day: `forecast_source: weather` on the day row, with the persistence
+  forecast kept next to it (`forecast_persistence_el_kwh`), so the gain of
+  the weather forecast is visible.
+
+Example automation, an evening notification:
+
+    automation:
+    - alias: Heat pump - tomorrow's forecast
+      triggers: [{trigger: time, at: "20:00:00"}]
+      actions:
+        action: notify.mobile_app_phone
+        data:
+          message: >
+            Tomorrow about
+            {{ state_attr('sensor.daikin_cycle_ml_heat_forecast', 'tomorrow_el_kwh') }} kWh,
+            COP {{ state_attr('sensor.daikin_cycle_ml_heat_forecast', 'tomorrow_cop') }}.
+            Today so far
+            {{ state_attr('sensor.daikin_cycle_ml_heat_forecast', 'delta_pct') }} % against expected.
 
 ## 2. Periods
 
@@ -54,7 +207,11 @@ out of the period COP and out of the comparisons.
 | Check | Fails when |
 |---|---|
 | `no_energy` | More than 10 minutes running with less than 0.05 kWh electricity |
-| `cop_out_of_range` | COP below 1, or above 0.65 × Carnot × 1.05 at the day's outdoor and water temperature |
+| `cop_out_of_range` | COP below 1, or above 0.65 × Carnot × 1.05 at the day's outdoor and water temperature (the same ceiling as every COP sample) |
+
+A mode with an energy check stays out of the day's COP. The whole-day COP
+needs the remaining modes to carry at least 90 % of the day's electricity;
+otherwise it is unknown (never the hot water's COP shown as the day's).
 | `heat_mismatch` | The COP samples cover 70 % of the running time and their heat (flow × ΔT) differs more than 15 % from the heat meter |
 | `power_mismatch` | Same, for the electrical power |
 | `outlier` | The COP is more than 3 MAD from the median of 30 or more earlier days in the same 2 K outdoor band |
@@ -73,7 +230,8 @@ when last year had none).
 - **COP, same weather**: both COPs over the outdoor bands both periods
   have (at least two), so a colder month is not a worse heat pump.
 - **kWh per degree day**: electricity ÷ degree days (from 10 degree days
-  up), the weather-normalised energy use.
+  up), the weather-normalised energy use. Only days with a valid COP
+  count, on both sides of the division.
 - **Trend** over the last 12 periods: the slope of COP, kWh per degree
   day, quality, run length and starts per hour (rising / falling / steady).
 
@@ -135,7 +293,10 @@ The tables `daily_stats` and `period_reports` are described in
 - **Sensor `last_month_report`**: the COP of the last finished month; its
   attributes hold `period`, `el_kwh`, `th_kwh`, `el_per_dd`,
   `cop_vs_previous_pct`, `cop_vs_last_year_pct`, `verdict_vs_previous`,
-  `verdict_vs_last_year` and more ([Entities](ENTITIES.md#24-cop)). See the
+  `verdict_vs_last_year`, the weather-matched `cop_matched_vs_previous_pct`
+  the verdict judges, `verdict_by_vs_previous` (what made it *watch* or
+  *act*), `coverage_days` (share of the month's days with data: 1 = every
+  day) with `days_with_data` / `days_in_period`, and more ([Entities](ENTITIES.md#24-cop)). See the
   [monthly report recipe](RECIPES.md#monthly-report-to-your-phone).
 - **Service `get_report`** (*Return response* in Developer tools):
 

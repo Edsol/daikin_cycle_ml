@@ -41,7 +41,7 @@ out. Enable at least these, then reboot the ESP board.
 | `Outdoor air temp.(R1T)` | COP per outdoor band, heating curve |
 | `Flow sensor (l/min)` | Heat output |
 | `Water pump operation` | Pump state (optional for detection) |
-| `BUH Step1`, `BUH Step2` | Backup heater (optional for detection) |
+| `BUH Step1`, `BUH Step2` | Backup heater (optional for detection). Tick `BUH Step2` in ESPAltherma's Values: it is not selected by default, and some units (EHBX04EF6V) switch step 2 on alone |
 | `LW setpoint (main)` | Setpoint tracking |
 
 Recommended as well: `INV frequency (rps)` (compressor speed, the start
@@ -168,6 +168,13 @@ defaults are listed in [`cycle-thresholds.json`](cycle-thresholds.json).
 **Comfort guard of the curve advice:** Configure → Device:
 `comfort_min_c` (default 20 °C) and `comfort_max_c` (24 °C). The advice
 never lowers the water temperature while the room is below the minimum.
+
+**Weather forecast:** the heat forecast (Building, Efficiency and Reports
+cards) is far better with one; the cards ask for it until it is set.
+Install the free [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local)
+integration (no account, no API key), add it for your *Home* zone and pick
+its `weather.*` entity under Configure → Home profile → *Weather forecast*
+([Reports §1.3](REPORTS.md#13-with-a-weather-forecast)).
 
 **Phone notifications:** Configure → Notifications → Delivery: pick a
 notify entity; set quiet hours (critical alerts still come through).

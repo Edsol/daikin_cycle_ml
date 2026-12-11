@@ -4,12 +4,10 @@ permissions:
   contents: read
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "23 5 * * 1"  # weekly (Monday), #575
   workflow_dispatch:
 
 jobs:
@@ -21,3 +19,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # The non-commercial LICENSE (#564) is not an SPDX license GitHub can
+          # identify (NOASSERTION), so HACS's license check always fails. That
+          # check is for the HACS default store; as a custom repository the
+          # integration installs without it. Every other HACS check still runs.
+          ignore: license

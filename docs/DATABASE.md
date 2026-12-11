@@ -125,15 +125,30 @@ prunes it.
   the night (00:00-07:00) fields `night_s`, `night_heat_kwh`,
   `night_heat_s`, `night_indoor_mean`, `night_indoor_drift`,
   `night_outdoor_mean`, `night_defrost_s`. Days filled from the history kept
-  (data migration `data_migration_building_v1_completed`, or the service
-  `recompute_building`) carry `building_reconstructed: true`.
+  (data migration `data_migration_building_v2_completed`, or the service
+  `recompute_building`) carry `building_reconstructed: true`; a day built
+  again without live values keeps them (#583).
+- `all`, `expect` ([#547](https://github.com/elRadix/daikin_cycle_ml/issues/547),
+  [Reports](REPORTS.md#11-expected-against-actual)): the day judged with the
+  120 days before it: `ua_day_w_k` (+ `ua_day_dt_k`, `ua_day_basis`,
+  `ua_day_reason`), `heat_need_kwh`, `heat_kwh`, `heat_delta_pct`,
+  `cop_expected`, `el_heat_expected_kwh`, `el_dhw_expected_kwh`,
+  `el_expected_kwh`, `el_kwh`, `el_basis` (`total` or `heating`),
+  `el_judged_kwh`, `el_expected_judged_kwh`, `el_delta_kwh`, `el_delta_pct`,
+  `forecast_judged_kwh`,
+  `forecast_heat_kwh`, `forecast_el_kwh`, `forecast_t_out`,
+  `forecast_error_pct`, `forecast_source` (`persistence` or `weather`, then
+  also `forecast_persistence_el_kwh`), `reason` and `basis` (the fit and
+  models used). Written for days from yesterday back; the block is the one
+  part of a finalised row that is added afterwards (`reports_state.expect_v`
+  marks the one-time backfill).
 
 The checks:
 
 | Check | Fails when | Day's COP used |
 |---|---|---|
 | `no_energy` | more than 10 min runtime with under 0.05 kWh electrical | no |
-| `cop_out_of_range` | COP below 1, or above 0.65 × Carnot × 1.05 at the day's outdoor and water temperature | no |
+| `cop_out_of_range` | COP below 1, or above 0.65 × Carnot × 1.05 at the day's outdoor and water temperature (the same ceiling as every COP sample) | no |
 | `heat_mismatch` / `power_mismatch` | the COP samples cover 70 % of the runtime and their heat / power differs more than 15 % from the meter | no |
 | `outlier` | COP more than 3 MAD from the median of 30+ earlier days in the same 2 K outdoor band | no |
 | `runtime_bounds` | runtime longer than the day | yes |
@@ -156,13 +171,16 @@ ended and all its days are final). Energy, COP over the valid days only,
 runtime-weighted temperatures and flow, cycle-weighted quality, outdoor
 mean / min / max, degree-day sums, events, `n_days` / `n_days_recorded` /
 `n_days_data` / `n_days_valid` and the number of days per failed check.
-**Kept forever.**
+`all` rows add `expect`: the period's UA, heat needed against delivered,
+expected against actual electricity and the forecast's error, bias and hit
+rate (#547). **Kept forever.**
 
 ## 3. model_state keys
 
 | Key | Contents |
 |---|---|
 | `baseline_state` | Behaviour baseline ([ML §3](ML.md#3-behaviour-baseline-and-ml_anomaly)) |
+| `forecast_log.<day>` | The day-ahead weather forecast of that day (`el_kwh`, `heat_kwh`, `t_out`, `cloud_pct`, `made_ts`, `entity`), written hourly until the day begins (#547, [Reports §1.3](REPORTS.md#13-with-a-weather-forecast)) |
 | `adaptive_thresholds` | Run and pause samples per mode ([ML §4](ML.md#4-adaptive-thresholds)) |
 | `kmeans_state` | Clusters per mode and retrain status |
 | `ml_version` | ML version the models were built with |

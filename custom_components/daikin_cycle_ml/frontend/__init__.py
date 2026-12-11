@@ -24,6 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 
 URL_BASE = f"/{DOMAIN}_frontend"
 CARD_FILES = (
+    # #588: the Setup tab shared by every native card (first: the cards mount it)
+    "dcm-setup.js",
     "daikin-daily-summary-card.js",
     # efficiency card: the parts register themselves, the element is
     # defined once all of them are loaded (any order)
@@ -34,6 +36,11 @@ CARD_FILES = (
     "dcm-efficiency-i18n.js",
     "dcm-efficiency-render.js",
     "dcm-efficiency-diagnose.js",
+    "dcm-efficiency-control.js",
+    "dcm-efficiency-ctltext.js",   # #617: the Control tab's texts
+    "dcm-efficiency-bpsync.js",    # #625: blueprint settings sync + updates
+    "dcm-efficiency-ui.js",        # #617: rows that open, graph stats
+    "dcm-efficiency-dyntext.js",   # #623: warm-up / held-back tracker texts
     "daikin-efficiency-card.js",
     # performance card (#467): same pattern, two parts + element
     "dcm-performance-model.js",
@@ -49,6 +56,7 @@ CARD_FILES = (
     "dcm-building-model.js",
     "dcm-building-i18n.js",
     "dcm-building-render.js",
+    "dcm-building-live.js",
     "daikin-building-card.js",
 )
 _REGISTERED = f"{DOMAIN}_frontend_registered"

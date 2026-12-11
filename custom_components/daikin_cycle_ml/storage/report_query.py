@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import datetime as dt
 from typing import Any
 
 from ..engine import period_reports as pr
@@ -40,6 +41,67 @@ def _history_row(row: dict[str, Any], scheme: str) -> dict[str, Any]:
            "finalised": row["finalised"]}
     out.update({k: data.get(k) for k in _HISTORY_FIELDS})
     out.update({k: d.get(k) for k in ("dd", "el_per_dd", "starts_per_h", "buh_share_pct")})
+    return out
+
+
+RANGE = "range"
+RANGE_MAX_DAYS = 3 * 366
+
+
+def range_reference(start: str, end: str, against: str) -> tuple[str, str] | None:
+    """The range a date range is compared with: the same number of days just
+    before it, or the same dates one year earlier (29 February: the 28th)."""
+    a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    if against == "previous":
+        n = (b - a).days + 1
+        return (a - dt.timedelta(days=n)).isoformat(), (a - dt.timedelta(days=1)).isoformat()
+    if against == "last_year":
+        return rc.last_year_key("day", start), rc.last_year_key("day", end)
+    return None
+
+
+async def _range_data(conn: Any, first: str, last: str, mode: str) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    rows = await store.fetch_days(conn, first, last, mode)
+    if not rows:
+        return None
+    n = (dt.date.fromisoformat(last) - dt.date.fromisoformat(first)).days + 1
+    return pr.aggregate(rows, n_days_in_period=n), rows
+
+
+async def get_range_report(conn: Any, *, start: str, end: str, mode: str = pr.ALL, against: str = "previous",
+                           include_days: bool = False, scheme: str = "nl18") -> dict[str, Any]:
+    """A report over any dates, aggregated on the fly from the day rows (the
+    Reports card's date range): the same figures as a stored period."""
+    if end < start:
+        start, end = end, start
+    if (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days + 1 > RANGE_MAX_DAYS:
+        start = (dt.date.fromisoformat(end) - dt.timedelta(days=RANGE_MAX_DAYS - 1)).isoformat()
+    out: dict[str, Any] = {"period_type": RANGE, "key": f"{start}..{end}", "mode": mode, "scheme": scheme,
+                           "against": against, "available": [], "found": False}
+    cur = await _range_data(conn, start, end, mode)
+    if cur is None:
+        return out
+    data, rows = cur
+    out.update({"found": True, "first_day": start, "last_day": end,
+                "finalised": all(r["finalised"] for r in rows), "data": data, "derived": rc.derived(data, scheme)})
+    ref_days = range_reference(start, end, against)
+    ref = await _range_data(conn, ref_days[0], ref_days[1], mode) if ref_days else None
+    out["reference"] = {"key": f"{ref_days[0]}..{ref_days[1]}" if ref_days else None, "found": ref is not None,
+                        "first_day": ref_days[0] if ref_days else None, "last_day": ref_days[1] if ref_days else None}
+    out["compare"] = rc.compare(data, ref[0] if ref else None, scheme)
+    out["history"], out["trend"] = [], {}
+    if mode == pr.ALL:
+        by_mode: dict[str, Any] = {}
+        for m in pr.MODES:
+            part = await _range_data(conn, start, end, m)
+            if part:
+                d = part[0]
+                by_mode[m] = {k: d.get(k) for k in ("el_kwh", "th_kwh", "cop", "runtime_h", "cycles", "quality_mean")}
+        out["by_mode"] = by_mode
+    if include_days:
+        out["days"] = [{"day": r["day"], "checks": r["checks"], "finalised": r["finalised"], **r["data"]} for r in rows]
+        if start == end:
+            out["hours"] = await day_hours(conn, start, mode)
     return out
 
 
@@ -102,7 +164,8 @@ async def day_hours(conn: Any, day: str, mode: str = pr.ALL,
     end = start + store.day_length_s(day)
     sql = ("SELECT ts_hour, mode, n_samples, cop_mean, lwt_mean, outdoor_mean, outdoor_min, outdoor_max, flow_mean "
            "FROM cop_hourly WHERE ts_hour >= ? AND ts_hour < ?")
-    args: list[Any] = [int(start), int(end)]
+    # #570: ts_hour holds epoch hours (seconds // 3600), not seconds
+    args: list[Any] = [int(start // 3600), int(end // 3600)]
     if mode != pr.ALL:
         sql += " AND mode = ?"
         args.append(mode)
@@ -113,7 +176,7 @@ async def day_hours(conn: Any, day: str, mode: str = pr.ALL,
         rows = await cur.fetchall()
     hours: dict[int, dict[str, Any]] = {}
     for r in rows:
-        h = int((int(r["ts_hour"]) - start) // 3600)
+        h = int((int(r["ts_hour"]) * 3600 - start) // 3600)
         n = int(r["n_samples"] or 0)
         acc = hours.setdefault(h, {"hour": h, "n": 0, "modes": [], **{f: [0.0, 0] for f in HOUR_FIELDS}})
         acc["n"] += n
@@ -146,7 +209,10 @@ async def last_month_summary(conn: Any, scheme: str, today: str) -> dict[str, An
         "period": row["period_key"], "finalised": row["finalised"],
         "cop": data.get("cop"), "el_kwh": data.get("el_kwh"), "th_kwh": data.get("th_kwh"),
         "runtime_h": data.get("runtime_h"), "outdoor_mean": data.get("outdoor_mean"),
+        # coverage_days is the share of the month's days with data (1 = all);
+        # #605: the day counts next to it, so "1" is not read as one day
         "coverage_days": data.get("coverage_days"),
+        "days_with_data": data.get("n_days_data"), "days_in_period": data.get("n_days"),
         "el_per_dd": rc.derived(data, scheme).get("el_per_dd"), "scheme": scheme,
     }
     for against in ("previous", "last_year"):
@@ -154,8 +220,15 @@ async def last_month_summary(conn: Any, scheme: str, today: str) -> dict[str, An
         cmp = rc.compare(data, ref["data"] if ref else None, scheme)
         metrics = cmp["metrics"]
         out[f"cop_vs_{against}_pct"] = (metrics.get("cop") or {}).get("delta_pct")
+        # #605: the verdict judges the COP at the same outdoor temperature
+        # when both months share bands; the plain COP change of a colder
+        # month next to a "watch" verdict read as a fault
+        out[f"cop_matched_vs_{against}_pct"] = (metrics.get("cop_matched") or {}).get("delta_pct")
         out[f"el_per_dd_vs_{against}_pct"] = (metrics.get("el_per_dd") or {}).get("delta_pct")
         out[f"verdict_vs_{against}"] = cmp["verdicts"].get("overall")
+        # #605: which metrics made the verdict (all but "good")
+        out[f"verdict_by_vs_{against}"] = {
+            k: v for k, v in (cmp["verdicts"] or {}).items() if k != "overall" and v != rc.GOOD}
     return out
 
 

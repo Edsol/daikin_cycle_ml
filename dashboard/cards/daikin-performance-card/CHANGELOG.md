@@ -1,5 +1,75 @@
 # Changelog · Performance card (native)
 
+## [1.7.2] - 2026-12-06
+
+### Fixed
+
+- *At its limit* is judged on the last hour of settled heating, no longer
+  on one reading (#623). A run's warm-up (on the reviewed installation half
+  the runs needed 14 minutes or more, one in ten an hour) and the water
+  after a defrost show *Near its limit*: the water is on its way, not short
+  of capacity. The card reads the integration's window
+  (`thermal_power_live` attribute `lwt_tracking`); an older integration
+  falls back to the run age and the last defrost.
+
+## [1.7.1] - 2026-12-05
+
+### Fixed
+
+- The backup heater during a defrost and while the water recovers (up to
+  35 minutes after the defrost started) shows *Defrost*, not *Backup heater
+  on* (#596): part of a normal defrost, not a capacity problem.
+
+## [1.7.0] - 2026-12-05
+
+### Added
+
+- A badge next to **⚙ Setup** says who controls the heat pump once an
+  automation uses a Daikin Cycle ML blueprint (#574): 🤖 *Controlled by
+  N blueprint(s)*, ✋ *Manual control*, orange when a blueprint needs a look
+  or a setting it controls was changed by hand. Tap it for the Control
+  sensor; the Efficiency card's Control tab has the details and the on / off
+  switches.
+
+## [1.6.1] - 2026-12-05
+
+### Fixed
+
+- Diagnostics **Download** (#572): the file is named
+  `daikin_cycle_ml_diagnostics_<date>_<time>.json` (for example
+  `..._2026-12-05_1430.json`). In the Home Assistant Android app it was
+  saved under a random name; the app now gets the file with this name.
+
+## [1.6.0] - 2026-12-05
+
+### Added
+
+- **Setup** tab (#588): versions, the status of every input the card
+  needs with what to do when one is missing, the rules and numbers it
+  judges by, its own Configure settings (an administrator can save them),
+  links to the docs, a prefilled bug report and the diagnostics buttons
+  (moved here from the bottom of the card). EN / NL / FR / IT.
+
+## [1.5.0] - 2026-11-29
+
+### Added
+
+- **Italian** (`language: it`, or Home Assistant in Italian), contributed
+  by a user (#543). The visual editor offers *Italiano*; the card finds its
+  entities when their IDs were created in Italian; the diagnostics
+  download speaks Italian too.
+- Italian loads, profile and verdict texts; numbers in the Italian format (`5,2`).
+
+## [1.4.1] - 2026-11-29
+
+### Fixed
+
+- Home Assistant 2026.8+ device registry: the card finds its heat pump's
+  configuration entry through the device's `config_entry_id` first, the old
+  `config_entries` list only as a fallback. The list is removed in Home
+  Assistant 2027.8 and child devices never have it; the diagnostics
+  download and the services the card calls keep working.
+
 ## [1.4.0] - 2026-11-28
 
 ### Added
@@ -48,7 +118,6 @@
   every profile field takes decimals (#491).
 - The add-point row has examples (−7, 35, kW, COP) and a line that says
   what to fill in (#491).
-
 
 ## [1.2.0] - 2026-11-21
 
