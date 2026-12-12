@@ -12,8 +12,14 @@
  * Options (all optional):
  *   device_id:   heat pump device (when you have several)
  *   title:       card title
- *   default_tab: overview | battery | heat_loss | degree_days | profile
- *   language:    '' (auto) | en | nl | fr
+ *   default_tab: live | overview | battery | heat_loss | degree_days | profile
+ *   language:    '' (auto) | en | nl | fr | it
+ *   pv_entity:   solar power sensor (W or kW): panels on the roof of the Live tab
+ *   emitters:    auto (home profile) | underfloor | radiators | mixed | fan_coils,
+ *                or combined: underfloor+fan_coils, radiators+fan_coils, ...
+ *   night:       auto (sun.sun below the horizon) | on | off
+ *   upstairs:    emitters of a second storey (radiators, fan_coils, ...): two floors
+ *   boiler:      auto (hybrid unit) | on | off: the chimney of a gas boiler
  */
 (function () {
   "use strict";
@@ -50,41 +56,53 @@
    * Diagnostics for a bug report straight from the card: the same file as
    * Home Assistant's "Download diagnostics", without the list of every other
    * custom integration Home Assistant adds (custom_components,
-   * integration_manifest, setup_times). Download, or copy to paste. */
+   * integration_manifest, setup_times). Download, or copy to paste.
+   * #572: named daikin_cycle_ml_diagnostics_<date>_<time>.json; the Android
+   * app names a blob: download after its random id, so there the file goes
+   * through the app's own handleBlob message, which keeps the name. */
   const DCM_DIAG_T = {
-    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…",
-      saved: "Saved: daikin_cycle_ml_diagnostics.json", copied: "Copied: paste it into your issue",
+    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…", saved: "Saved: {name}", copied: "Copied: paste it into your issue",
       no_entry: "No Daikin Cycle ML entry found for this card.", failed: "Not available: {msg}" },
-    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…",
-      saved: "Opgeslagen: daikin_cycle_ml_diagnostics.json", copied: "Gekopieerd: plak het in je issue",
+    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…", saved: "Opgeslagen: {name}", copied: "Gekopieerd: plak het in je issue",
       no_entry: "Geen Daikin Cycle ML-installatie gevonden voor deze kaart.", failed: "Niet beschikbaar: {msg}" },
-    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…",
-      saved: "Enregistré : daikin_cycle_ml_diagnostics.json", copied: "Copié : collez-le dans votre issue",
+    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…", saved: "Enregistré : {name}", copied: "Copié : collez-le dans votre issue",
       no_entry: "Aucune installation Daikin Cycle ML trouvée pour cette carte.", failed: "Indisponible : {msg}" },
+    it: { label: "Diagnostica per una segnalazione di bug", save: "Scarica", copy: "Copia", busy: "Raccolta…", saved: "Salvato: {name}", copied: "Copiato: incollalo nella tua issue",
+      no_entry: "Nessuna installazione di Daikin Cycle ML trovata per questa scheda.", failed: "Non disponibile: {msg}" },
   };
   const DCM_DIAG_DROP = ["custom_components", "integration_manifest", "setup_times"];
   function dcmDiagEntry(hass, ids) {
     for (const id of Object.values(ids || {})) {
       const e = id && hass && hass.entities && hass.entities[id];
       const d = e && e.device_id && hass.devices && hass.devices[e.device_id];
+      if (d && typeof d.config_entry_id === "string" && d.config_entry_id) return d.config_entry_id;   /* HA 2026.8+ (config_entries removed in 2027.8) */
       if (d && Array.isArray(d.config_entries) && d.config_entries.length) return d.config_entries[0];
     }
     return null;
   }
-  function dcmDiagText(raw) {
-    const out = Object.assign({}, raw);
-    for (const k of DCM_DIAG_DROP) delete out[k];
-    return JSON.stringify(out, null, 2);
+  const dcmDiagText = (raw) => JSON.stringify(Object.fromEntries(Object.entries(raw).filter(([k]) => !DCM_DIAG_DROP.includes(k))), null, 2);
+  const dcmDiagName = (ms, d = new Date(ms), p = (n) => String(n).padStart(2, "0")) =>
+    `daikin_cycle_ml_diagnostics_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.json`;
+  function dcmDiagAndroid(text, name) {
+    const v2 = window.externalAppV2, v1 = window.externalApp;
+    if (!(v2 && v2.postMessage) && !(v1 && v1.externalBus)) return false;
+    const bytes = new TextEncoder().encode(text); let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const payload = { type: "handleBlob", data: "data:application/json;base64," + btoa(bin), filename: name };
+    if (v2 && v2.postMessage) v2.postMessage(JSON.stringify({ type: "externalBus", payload })); else v1.externalBus(JSON.stringify(payload));
+    return true;
   }
   async function dcmDiagRun(hass, entryId, how) {
     const text = dcmDiagText(await hass.callApi("GET", "diagnostics/config_entry/" + entryId));
-    if (how === "copy") { await navigator.clipboard.writeText(text); return "copied"; }
+    if (how === "copy") { await navigator.clipboard.writeText(text); return { key: "copied" }; }
+    const name = dcmDiagName(Date.now());
+    if (dcmDiagAndroid(text, name)) return { key: "saved", name };
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "daikin_cycle_ml_diagnostics.json";
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return "saved";
+    return { key: "saved", name };
   }
   function dcmDiagHtml(t, msg) {
     const b = "font:inherit;font-size:12px;min-height:32px;padding:4px 12px;border-radius:8px;cursor:pointer;"
@@ -109,7 +127,8 @@
       if (!entry) { msg = t.no_entry; draw(); return; }
       msg = t.busy; draw();
       try {
-        msg = t[await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"))];
+        const done = await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"));
+        msg = t[done.key].replace("{name}", done.name || "");
       } catch (err) {
         msg = t.failed.replace("{msg}", (err && (err.message || (err.body && err.body.message))) || String(err));
       }
@@ -119,10 +138,10 @@
   }
   /* DCM-DIAG:END */
 
-  const CARD_VERSION = "1.2.1";
+  const CARD_VERSION = "1.7.0";
   const TAG = "daikin-building-card";
   const EDITOR_TAG = "daikin-building-card-editor";
-  const PARTS = ["model", "i18n", "render"];
+  const PARTS = ["model", "i18n", "render", "live"];
   const P = (window.DaikinBuildingCardParts = window.DaikinBuildingCardParts || {});
 
   const STYLE = `
@@ -156,6 +175,7 @@
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; }
     .pill { font-weight: 800; color: #10151a; border-radius: 999px; padding: 1px 8px; font-size: .9em; white-space: nowrap; display: inline-block; }
     .note { padding: 9px 12px; border-radius: 10px; background: var(--secondary-background-color); font-size: .86em; line-height: 1.35; }
+    .lvwx { margin-top: 8px; }
     .muted { color: var(--secondary-text-color); font-size: .82em; line-height: 1.35; }
     h4 { margin: 4px 0 0; font-size: .82em; text-transform: uppercase; letter-spacing: .05em; color: var(--secondary-text-color); }
     .kvs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 12px; }
@@ -203,6 +223,8 @@
     .seg3 span { text-align: center; padding: 8px 4px; border-radius: 9px; font-weight: 700; font-size: .86em; color: var(--secondary-text-color); }
     .seg3 span.on { background: var(--card-background-color); color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
     .pfs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+    .pfg { border: 1px solid var(--divider-color); border-radius: 12px; padding: 8px 12px 12px; margin: 0; min-width: 0; }
+    .pfg > legend { padding: 0 6px; font-weight: 700; font-size: .86em; }
     .pf { display: grid; gap: 3px; min-width: 0; }
     .pf > span { font-size: .72em; font-weight: 700; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .05em; }
     .pf input, .pf select { width: 100%; box-sizing: border-box; min-width: 0; min-height: 36px; font: inherit; font-size: .9em; padding: 4px 8px; border-radius: 8px;
@@ -212,11 +234,77 @@
     .btn { min-height: 36px; padding: 4px 16px; border-radius: 8px; border: 0; background: var(--dcm-accent, #0097E0); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
     .btn[disabled] { opacity: .5; cursor: default; }
     tr.ls td { color: var(--secondary-text-color); }
+    .lv { width: 100%; height: auto; display: block; border-radius: 14px; --lv-s1: rgba(0,151,224,.14); --lv-s2: var(--card-background-color); }
+    .lv.night { --lv-s1: #0B1026; --lv-s2: #1C2541; }
+    .lv .s1 { stop-color: var(--lv-s1); } .lv .s2 { stop-color: var(--lv-s2); }
+    .lv .gr { fill: rgba(124,179,66,.28); } .lv.night .gr { fill: #26301F; } .lv .mn { fill: var(--lv-s1); }
+    .lv .roof { fill: var(--secondary-text-color); opacity: .45; } .lv .wall { fill: var(--divider-color); }
+    .lv .in { fill: var(--card-background-color); } .lv.night .in { fill: #4A3F25; } .lv.night .roof { fill: #37474F; opacity: 1; } .lv.night .wall { fill: #455A64; }
+    .lv .lb { fill: var(--secondary-text-color); font-size: 11px; font-weight: 700; } .lv .bg { fill: var(--primary-text-color); font-size: 20px; font-weight: 800; }
+    .lv .tin { fill: var(--primary-text-color); font-size: 26px; font-weight: 800; } .lv .sm { fill: var(--primary-text-color); font-size: 10px; } .lv .b { font-weight: 700; }
+    .lv.night .lb { fill: #B0BEC5; } .lv.night .bg, .lv.night .tin, .lv.night .sm { fill: #ECEFF1; }
+    .lv .screed { fill: rgba(141,110,99,.3); stroke: rgba(141,110,99,.6); } .lv .lvl { fill: #FB8C00; }
+    .lv .mani { fill: #90A4AE; stroke: #607D8B; } .lv .loop { stroke: rgba(255,255,255,.75); stroke-width: 1; }
+    .lv .unit { fill: var(--secondary-background-color); stroke: var(--secondary-text-color); } .lv .ring { fill: none; stroke: var(--secondary-text-color); stroke-width: 1.5; }
+    .lv .blade { stroke: var(--primary-text-color); stroke-width: 3; stroke-linecap: round; }
+    .lv .rad { fill: #ECEFF1; stroke: #90A4AE; stroke-width: 1.5; } .lv .fin { stroke: #90A4AE; stroke-width: 1.5; }
+    .lv .pipe { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+    .lv .dots { fill: none; stroke-width: 2; stroke-dasharray: 2 10; stroke-linecap: round; opacity: .85; }
+    .lv .hit { fill: none; stroke: transparent; stroke-width: 16; }
+    .lv .la, .lv .air { stroke: #FB8C00; stroke-width: 3; fill: none; animation: lvleak 2s ease-in infinite; }
+    .lv .rise { fill: none; stroke: #FB8C00; stroke-width: 2; opacity: 0; animation: lvrise 2.4s ease-out infinite; }
+    .lv .pring { fill: none; stroke-width: 2; animation: lvring 2s ease-out infinite; }
+    .lv .ray { stroke: #FDD835; stroke-width: 2; stroke-linecap: round; } .lv .sun { transform-origin: 28px 30px; animation: lvspin 18s linear infinite; }
+    .lv .star { fill: #fff; animation: lvtw 3s ease-in-out infinite; } .lv .frost { font-size: 14px; fill: #29B6F6; animation: lvpulse 1.2s ease-in-out infinite; }
+    .lv .pv { fill: #1A237E; stroke: #90CAF9; stroke-width: .8; } .lv .pv.on { animation: lvshine 2.4s ease-in-out infinite; } .lv .pvt { fill: #F9A825; font-weight: 700; }
+    .lv .wire { fill: none; stroke: #FBC02D; stroke-width: 2; opacity: .6; } .lv .wdots { fill: none; stroke: #FFF59D; stroke-width: 2; stroke-dasharray: 2 8; stroke-linecap: round; }
+    .lv .bdg { fill: var(--card-background-color); stroke: #FB8C00; } .lv .chg { animation: lvpulse 2.2s ease-in-out infinite; }
+    .lv .fan { animation: lvspin 1s linear infinite; } .lv .mv { animation: lvflow linear infinite; }
+    .lv .pipe, .lv .dots, .lv .rise, .lv .air, .lv .wire, .lv .wdots, .lv .pring, .lv .beam, .lv text { pointer-events: none; }
+    .lv .hot { cursor: pointer; outline: none; } .lv .hot.sel, .lv .hot:focus-visible { filter: drop-shadow(0 0 3px var(--dcm-accent, #0097E0)) drop-shadow(0 0 1px var(--dcm-accent, #0097E0)); }
+    .lv .chim { fill: #8D6E63; } .lv .fascia { fill: none; stroke: #37474F; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; } .lv .ridge { fill: #37474F; }
+    .lv .ins { fill: #FFD54F; opacity: .85; } .lv .win { fill: rgba(144,202,249,.45); stroke: var(--secondary-text-color); stroke-width: 1.5; }
+    .lv.night .win { fill: #FFCA28; opacity: .9; } .lv .winf { stroke: var(--secondary-text-color); stroke-width: 1.2; } .lv .sill { fill: var(--secondary-text-color); opacity: .6; }
+    .lv .pnl { fill: url(#lvPanel); stroke: #CFD8DC; stroke-width: 1; stroke-linejoin: round; } .lv .cell { stroke: rgba(207,216,220,.55); stroke-width: .7; }
+    .lv .glint { fill: #fff; opacity: 0; animation: lvglint 3s ease-in-out infinite; } @keyframes lvglint { 0%, 100% { opacity: 0; } 50% { opacity: .28; } }
+    .lv .grill { stroke: var(--secondary-text-color); stroke-width: .8; opacity: .35; } .lv .rps { fill: var(--primary-text-color); font-size: 13px; font-weight: 800; }
+    .lv.night .rps { fill: #ECEFF1; }
+    .lv .ou { fill: #263238; stroke: #11181C; stroke-width: 1; transition: fill .6s; } .lv .ou.sol { fill: #2E7D32; stroke: #1B5E20; }
+    .lv .brand { fill: #fff; font-size: 7px; font-weight: 800; letter-spacing: 1.2px; } .lv .ogr { stroke: rgba(255,255,255,.18); stroke-width: .8; }
+    .lv .oring { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 1.5; } .lv .oblade { stroke: #ECEFF1; stroke-width: 3; stroke-linecap: round; }
+    .lv .lv-dummy {} .lv text.rps, .lv .ou-s { fill: #fff; } .lv .ou-s { font-size: 8px; }
+    .lv .tin2 { fill: var(--primary-text-color); font-size: 20px; font-weight: 800; } .lv.night .tin2 { fill: #ECEFF1; }
+    .lv .slab { fill: var(--divider-color); stroke: rgba(141,110,99,.5); }
+    .lv .beam { fill: none; stroke: #FDD835; stroke-width: 1.6; stroke-dasharray: 3 7; stroke-linecap: round; opacity: .85; animation: lvflow 1.4s linear infinite; }
+    @keyframes lvflow { to { stroke-dashoffset: -24; } } @keyframes lvspin { to { transform: rotate(360deg); } }
+    @keyframes lvleak { 0% { opacity: 0; stroke-dasharray: 0 30; } 40% { opacity: 1; } 100% { opacity: 0; stroke-dasharray: 30 0; } }
+    @keyframes lvrise { 0% { opacity: 0; transform: translateY(4px); } 40% { opacity: .8; } 100% { opacity: 0; transform: translateY(-22px); } }
+    @keyframes lvring { 0% { r: 4.2; opacity: .9; } 100% { r: 11; opacity: 0; } } @keyframes lvtw { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+    @keyframes lvpulse { 0%, 100% { opacity: .7; } 50% { opacity: 1; } } @keyframes lvshine { 0%, 100% { fill: #1A237E; } 50% { fill: #3949AB; } }
+    .lvbal { display: grid; gap: 5px; background: var(--secondary-background-color); border-radius: 12px; padding: 10px 12px; font-size: .88em; }
+    .lvr { display: grid; grid-template-columns: minmax(88px, auto) 1fr auto; gap: 8px; align-items: center; }
+    .lvtd { display: grid; gap: 5px; background: var(--secondary-background-color); border-radius: 12px; padding: 10px 12px; font-size: .88em; cursor: pointer; }
+    .lvtd.sel { outline: 2px solid var(--dcm-accent, #0097E0); outline-offset: 2px; }
+    .lvtdh { display: flex; gap: 8px; align-items: baseline; } .lvtdh span:first-child { flex: 1; } .lvtdh b { font-variant-numeric: tabular-nums; }
+    .lvb.lvtdb { position: relative; overflow: visible; } .lvtdb i { border-radius: 999px; } .lvtdb u { position: absolute; top: -3px; width: 3px; height: 14px; background: var(--primary-text-color, #212121); border-radius: 1px; }
+    .chg { font-size: .9em; font-weight: 600; padding: 0 6px; border-radius: 999px; } .chg.g { color: #2E7D32; background: rgba(67,160,71,.15); }
+    .chg.b { color: #E65100; background: rgba(251,140,0,.15); } .chg.n { color: var(--secondary-text-color); background: var(--divider-color); }
+    .lvr b { font-variant-numeric: tabular-nums; } .lvb { height: 8px; border-radius: 999px; background: var(--divider-color); overflow: hidden; }
+    .lvb i { display: block; height: 100%; border-radius: 999px; animation: lvgrow .8s ease-out; }
+    .lvb i.live { background-image: linear-gradient(45deg, rgba(255,255,255,.28) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.28) 50%, rgba(255,255,255,.28) 75%, transparent 75%);
+      background-size: 16px 16px; animation: lvgrow .8s ease-out, lvstripe 1s linear infinite; }
+    @keyframes lvgrow { from { width: 0; } } @keyframes lvstripe { to { background-position: 16px 0; } }
+    .tiles.t4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } .tile.hot, .lvr.hot { cursor: pointer; } .lvr.sel { outline: 2px solid var(--dcm-accent, #0097E0); outline-offset: 2px; border-radius: 6px; } .tile.sel { outline: 2px solid var(--dcm-accent, #0097E0); }
+    .lvpop { padding: 10px 12px; border-radius: 12px; background: rgba(0,151,224,.1); border-left: 4px solid var(--dcm-accent, #0097E0); font-size: .9em; line-height: 1.4; animation: lvin .25s ease-out; }
+    .lvph { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .lvx { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 2px 6px; min-height: 28px; }
+    .lvhint { text-align: center; } @keyframes lvin { from { opacity: 0; transform: translateY(6px); } }
+    @media (prefers-reduced-motion: reduce) { .lv *, .lvb i, .lvpop { animation: none !important; } }
     .doc { font-size: .82em; text-align: right; }
     .doc a { color: var(--dcm-accent, #0097E0); text-decoration: none; font-weight: 600; }
     @container (max-width: 520px) {
       .pfs { grid-template-columns: minmax(0, 1fr); }
-      .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .tiles, .tiles.t4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   `;
 
@@ -250,8 +338,9 @@
         /* redraw only when one of the card's own entities changed */
         const ids = M.resolveEntities(this._hass, this._config);
         const lang = (this._hass.locale && this._hass.locale.language) || this._hass.language || "";
-        return JSON.stringify(this._ui) + "#" + lang + "#" + Object.values(ids)
-          .map((id) => (id && this._hass.states[id] && this._hass.states[id].last_updated) || "-").join(",");
+        const extra = [this._config.pv_entity, "sun.sun"].map((id) => (id && this._hass.states[id] && this._hass.states[id].last_updated) || "-");
+        return JSON.stringify(this._ui) + "#" + lang + "#" + Object.values(ids).concat(extra)
+          .map((id) => (id && this._hass.states[id] && this._hass.states[id].last_updated) || id).join(",");
       }
 
       _draw() {
@@ -262,7 +351,17 @@
           const diagBox = document.createElement("div");
           this.shadowRoot.querySelector("ha-card").appendChild(diagBox);
           this._diagDraw = dcmDiag(this, diagBox, () => this._diagInfo || { lang: "en", ids: {} });
+          this._diagBox = diagBox;
+          /* #588: the Setup tab (dcm-setup.js) mounts on the next redraw once loaded */
+          if (window.addEventListener) window.addEventListener("dcm-setup-ready", () => { this._sig = null; this._draw(); }, { once: true });
           this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
+          /* Enter / Space on a focused part of the Live tab opens it, like a tap */
+          this.shadowRoot.addEventListener("keydown", (ev) => {
+            if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.hasAttribute && ev.target.hasAttribute("data-pop")) {
+              ev.preventDefault();
+              this._onClick(ev);
+            }
+          });
         }
         const sig = this._sigOf();
         if (sig === this._sig) return;
@@ -273,6 +372,11 @@
         dcmPatch(root, R.render(this._m, this._config));
         this._diagInfo = { lang: this._m.lang, ids: this._m.ids };
         this._diagDraw();
+        if (!this._setup && window.DcmSetup) {
+          this._setup = window.DcmSetup.mount(this, { card: "building", version: CARD_VERSION, host: this.shadowRoot.querySelector("ha-card"),
+            root, diagBox: this._diagBox, info: () => this._diagInfo, entry: dcmDiagEntry });
+        }
+        if (this._setup) this._setup.draw();
       }
 
       async _saveProfile() {
@@ -300,6 +404,13 @@
         const path = ev.composedPath ? ev.composedPath() : [ev.target];
         for (const el of path) {
           if (el && el.getAttribute && el.getAttribute("data-act") === "save-profile") { this._saveProfile(); return; }
+          /* the Live tab: a part of the house opens its explanation, again closes it */
+          if (el && el.hasAttribute && el.hasAttribute("data-pop")) {
+            const k = el.getAttribute("data-pop");
+            this._ui.pop = k && k !== this._ui.pop ? k : null;
+            this._draw();
+            return;
+          }
           const tab = el && el.getAttribute && el.getAttribute("data-tab");
           if (!tab) continue;
           this._ui.tab = tab;
@@ -311,7 +422,13 @@
       }
     }
 
-    const LABELS = { device_id: "Heat pump (when you have several)", title: "Title", default_tab: "Tab", language: "Language" };
+    const LABELS = { device_id: "Heat pump (when you have several)", title: "Title", default_tab: "Tab", language: "Language",
+      pv_entity: "Solar power sensor (optional)", emitters: "Heat emitters (ground floor)", upstairs: "Heat emitters upstairs (second storey)",
+      night: "Night sky", boiler: "Gas boiler (chimney)" };
+
+    const EMIT = { auto: "Auto (home profile)", underfloor: "Underfloor", radiators: "Radiators", mixed: "Underfloor + radiators",
+      fan_coils: "Fan coils", "underfloor+fan_coils": "Underfloor + fan coils", "radiators+fan_coils": "Radiators + fan coils",
+      "underfloor+radiators+fan_coils": "Underfloor + radiators + fan coils" };
 
     class DaikinBuildingCardEditor extends HTMLElement {
       setConfig(config) { this._config = Object.assign({}, config); this._render(); }
@@ -324,7 +441,12 @@
           { name: "device_id", selector: { device: { integration: M.DOMAIN } } },
           { name: "title", selector: { text: {} } },
           { name: "default_tab", selector: { select: { mode: "dropdown", options: M.TABS.map((t) => opt(t, T.tabs[t])) } } },
-          { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français")] } } },
+          { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français"), opt("it", "Italiano")] } } },
+          { name: "pv_entity", selector: { entity: { domain: "sensor", device_class: "power" } } },
+          { name: "emitters", selector: { select: { mode: "dropdown", options: P.live.EMITTERS.map((e) => opt(e === "auto" ? "" : e, EMIT[e])) } } },
+          { name: "upstairs", selector: { select: { mode: "dropdown", options: [opt("", "None (one storey)")].concat(P.live.EMITTERS.filter((e) => e !== "auto").map((e) => opt(e, EMIT[e]))) } } },
+          { name: "night", selector: { select: { mode: "dropdown", options: [opt("", "Auto (after sunset)"), opt("on", "Always"), opt("off", "Never")] } } },
+          { name: "boiler", selector: { select: { mode: "dropdown", options: [opt("", "Auto (hybrid unit)"), opt("on", "Yes"), opt("off", "No")] } } },
         ];
       }
 

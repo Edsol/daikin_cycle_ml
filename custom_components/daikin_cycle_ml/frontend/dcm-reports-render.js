@@ -43,12 +43,26 @@
     const T = m.T, E = P.model.esc, u = m.ui;
     const periods = m.available.map((k) => [k, P.model.periodLabel(m.ptype || u.type, k, m.lang, T)]);
     if (m.key && !m.available.includes(m.key)) periods.unshift([m.key, m.label]);
+    /* the oldest and newest day with a report bound the date pickers */
+    const days = u.type === "day" ? m.available : [];
+    const lim = (days.length ? ` min="${E(days[days.length - 1])}" max="${E(days[0])}"` : ` max="${E(P.model.isoDay(0))}"`);
+    let which;
+    if (u.type === "range") {
+      const [a, b] = P.model.rangeOf(u);
+      which = `<label class="ctl"><span>${E(T.lbl_from)}</span><input type="date" data-ctl="start" value="${E(a)}" max="${E(b)}" aria-label="${E(T.lbl_from)}"></label>`
+        + `<label class="ctl"><span>${E(T.lbl_to)}</span><input type="date" data-ctl="end" value="${E(b)}" min="${E(a)}" max="${E(P.model.isoDay(0))}" aria-label="${E(T.lbl_to)}"></label>`;
+    } else {
+      const pick = u.type === "day"
+        ? `<input type="date" data-ctl="key" value="${E(m.key || "")}"${lim} aria-label="${E(T.lbl_period)}">`
+        : `<select data-ctl="key" aria-label="${E(T.lbl_period)}">${periods.map(([v, l]) => `<option value="${E(v)}"${v === m.key ? " selected" : ""}>${E(l)}</option>`).join("")}</select>`;
+      which = `<div class="ctl per"><span>${E(T.lbl_period)}</span><div class="stp">`
+        + `<button type="button" class="nav" data-act="prev" aria-label="${E(T.prev)}"${m.prevKey ? "" : " disabled"}>‹</button>`
+        + pick
+        + `<button type="button" class="nav" data-act="next" aria-label="${E(T.next)}"${m.nextKey ? "" : " disabled"}>›</button></div></div>`;
+    }
     return `<div class="ctls">`
       + select("type", T.lbl_type, u.type, m.types.map((t) => [t, T.types[t]]))
-      + `<div class="ctl per"><span>${E(T.lbl_period)}</span><div class="stp">`
-      + `<button type="button" class="nav" data-act="prev" aria-label="${E(T.prev)}"${m.prevKey ? "" : " disabled"}>‹</button>`
-      + `<select data-ctl="key" aria-label="${E(T.lbl_period)}">${periods.map(([v, l]) => `<option value="${E(v)}"${v === m.key ? " selected" : ""}>${E(l)}</option>`).join("")}</select>`
-      + `<button type="button" class="nav" data-act="next" aria-label="${E(T.next)}"${m.nextKey ? "" : " disabled"}>›</button></div></div>`
+      + which
       + select("mode", T.lbl_mode, u.mode, m.modes.map((x) => [x, T.modes[x]]))
       + select("against", T.lbl_compare, u.against, m.againsts.map((x) => [x, T.against[x]]))
       + `</div>`;
@@ -203,7 +217,9 @@
   function events(m, f) {
     const T = m.T, E = P.model.esc, d = m.data, der = (m.resp && m.resp.derived) || {};
     const kv = (k, v, dec, u) => `<div class="kv"><span>${E(T.m[k])}</span><b>${E(f(v, dec))}${u ? " " + E(u) : ""}</b></div>`;
-    let h = `<div class="kvs">${kv("buh_min", d.buh_min, 0, T.min)}${kv("buh_share_pct", der.buh_share_pct, 1, "%")}`
+    let h = `<div class="kvs">${kv("buh_min", d.buh_min, 0, T.min)}`
+      /* BUH in defrosts protects the water: shown apart, the share leaves it out */
+      + `${d.buh_defrost_min ? kv("buh_defrost_min", d.buh_defrost_min, 0, T.min) : ""}${kv("buh_share_pct", der.buh_share_pct, 1, "%")}`
       + `${kv("defrost_count", d.defrost_count, 0)}${kv("defrost_min", d.defrost_min, 0, T.min)}${kv("ml_anomalies", d.ml_anomalies, 0)}${kv("alerts_total", der.alerts_total, 0)}</div>`;
     const rows = m.ptype === "day" ? [] : m.days, labels = m.ptype === "day" ? [] : dayLabels(m);
     const src = rows.length > 1 ? { rows, labels, h: T.per_day } : m.history.length > 1 ? { rows: m.history, labels: histLabels(m), h: P.model.fill(T.history, { n: m.history.length }) } : null;
@@ -240,7 +256,53 @@
       + `<span>${E(txt)}</span><span class="dt">${E(T.details)}</span></button>`;
   }
 
-  const PANELS = { overview, energy, temps, cycling, events, compare };
+  /* #547: the house against the heat-loss fit, the heat pump against the
+     expected electricity, and how good the day-ahead forecast was */
+  function forecast(m, f) {
+    const T = m.T, E = P.model.esc, e = m.expect;
+    const wx = m.wx ? `<div class="note">${E(m.wx.k === "none" ? T.wx_none : P.model.fill(T.wx_err, { e: m.wx.e }))}</div>` : "";
+    if (!e) return `<div class="note">${E(T.fc_none)}</div>` + wx;
+    const kv = (label, v, dec, u, extra) => `<div class="kv"><span>${E(label)}</span><b>${E(f(v, dec))}${u ? " " + E(u) : ""}</b>`
+      + (extra ? `<small class="muted">${E(extra)}</small>` : "") + `</div>`;
+    const pct = (v) => (v === null || v === undefined ? "" : (v >= 0.05 ? "+" : "") + f(Math.abs(v) < 0.05 ? 0 : v, 1) + " %");
+    const days = (n) => (n ? P.model.fill(T.days, { n }) : "");
+    let h = `<div class="kvs">`
+      + kv(T.m.ua_w_k, e.ua_w_k, 0, "W/K", days(e.ua_days))
+      + kv(T.fc_heat_need, e.heat_need_kwh, 0, T.kwh, "")
+      + kv(T.fc_heat, e.heat_kwh, 0, T.kwh, pct(e.heat_delta_pct))
+      + kv(T.fc_el_expected, e.el_expected_kwh, 1, T.kwh, days(e.el_days))
+      + kv(T.fc_el, e.el_kwh, 1, T.kwh, pct(e.el_delta_pct))
+      + kv(T.fc_forecast, e.forecast_el_kwh, 1, T.kwh, days(e.forecast_days))
+      + kv(T.m.forecast_wape_pct, e.forecast_wape_pct, 1, "%", "")
+      + kv(T.fc_hit, e.forecast_hit_pct, 0, "%", "") + `</div>`;
+    if (e.el_delta_pct !== null && e.el_delta_pct !== undefined) {
+      const k = Math.abs(e.el_delta_pct) <= 5 ? "fc_on" : e.el_delta_pct > 0 ? "fc_above" : "fc_below";
+      h += `<div class="muted">${E(P.model.fill(T[k], { p: f(Math.abs(e.el_delta_pct), 1) }))}</div>`;
+    }
+    const rows = m.days.map((d) => d.expect || {});
+    const reasons = {};
+    rows.forEach((x) => { if (x.reason) reasons[x.reason] = (reasons[x.reason] || 0) + 1; });
+    if (m.ptype !== "day" && rows.some((x) => x.el_expected_kwh !== null && x.el_expected_kwh !== undefined)) {
+      h += `<h4>${E(T.per_day)}</h4>` + P.charts.chart({
+        title: T.fc_chart, labels: dayLabels(m), f, decL: 0, unitL: T.kwh,
+        bars: { values: rows.map((x) => (x.el_kwh === undefined ? null : x.el_kwh)), name: T.fc_el, dec: 1, unit: T.kwh },
+        lines: [{ values: rows.map((x) => (x.el_expected_kwh === undefined ? null : x.el_expected_kwh)), name: T.fc_el_expected, color: C().cop, dec: 1 },
+          { values: rows.map((x) => (x.forecast_el_kwh === undefined ? null : x.forecast_el_kwh)), name: T.fc_forecast, color: C().out, dec: 1, dash: true }] });
+      if (rows.filter((x) => x.ua_day_w_k !== null && x.ua_day_w_k !== undefined).length > 1) {
+        h += P.charts.chart({ title: T.fc_ua_chart, labels: dayLabels(m), f, decL: 0, unitL: "W/K",
+          lines: [{ values: rows.map((x) => (x.ua_day_w_k === undefined ? null : x.ua_day_w_k)), name: T.m.ua_w_k, color: C().lwt, dec: 0 }] });
+      }
+    }
+    if (m.ptype === "day" && rows[0]) {
+      const src = rows[0].forecast_source;
+      if (src) h += `<div class="muted">${E(T.fc_source[src] || src)}</div>`;
+    }
+    const why = Object.entries(reasons);
+    if (why.length) h += `<h4>${E(T.fc_not_judged)}</h4><ul class="chk">${why.map(([k, n]) => `<li>${E(T.fc_reason[k] || k)}: ${E(P.model.fill(T.days, { n }))}</li>`).join("")}</ul>`;
+    return h + wx;
+  }
+
+  const PANELS = { overview, energy, temps, cycling, events, forecast, compare };
 
   function render(m, config) {
     const T = m.T, E = P.model.esc, f = fmt(m.lang);

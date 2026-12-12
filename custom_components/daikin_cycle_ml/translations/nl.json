@@ -30,15 +30,17 @@
         "description": "Drempels die bepalen wanneer de compressor als AAN telt.\n\n- **Compressor RPS-drempel** (standaard 3): AAN wanneer RPS ≥ deze waarde. Verhoog om korte pieken te negeren.\n- **Vermogenssensor** (optioneel): gebruikt als fallback wanneer RPS niet beschikbaar is.\n- **Fallback-vermogensdrempel** (standaard 200 W): lager = gevoeliger.",
         "data": {
           "compressor_rps_threshold": "Compressor RPS-drempel",
-          "power_sensor_entity": "Vermogenssensor (optionele fallback)",
+          "power_sensor_entity": "Vermogensmeter (optioneel, aanbevolen)",
           "fallback_power_threshold_w": "Fallback-vermogensdrempel",
-          "indoor_temp_sensor": "Binnentemperatuur-sensor"
+          "indoor_temp_sensor": "Binnentemperatuur-sensor",
+          "room_setpoint_entity": "Gewenste kamertemperatuur (optioneel)"
         },
         "data_description": {
           "compressor_rps_threshold": "Compressor AAN wanneer RPS ≥ deze waarde. Standaard 3. Verhoog om korte pieken te negeren.",
-          "power_sensor_entity": "Optioneel. Wordt gebruikt als fallback wanneer RPS niet beschikbaar of nul is. Laat leeg om uit te schakelen.",
+          "power_sensor_entity": "Optioneel, aanbevolen. Elektrisch vermogen van de warmtepomp uit een meter (W of kW, geen kWh), bijvoorbeeld een Shelly. Ingesteld is hij de eerste bron voor het elektrisch vermogen, het verbruik en elke COP; zonder meter wordt de ESPAltherma-waarde of een schatting gebruikt. Hij helpt ook draaien en stilstaan te onderscheiden als de compressorsnelheid (RPS) ontbreekt. Meet de meter ook de bijverwarming, laat dan de vermogenssensor van de bijverwarming leeg. Laat leeg om uit te schakelen.",
           "fallback_power_threshold_w": "Vermogensdrempel (W) voor de fallbacksensor. Standaard 200. Lager = gevoeliger.",
-          "indoor_temp_sensor": "Optionele sensor voor binnentemperatuur (gebruikt voor ML-feature indoor_temp_avg)."
+          "indoor_temp_sensor": "Optionele sensor voor binnentemperatuur (gebruikt voor ML-feature indoor_temp_avg).",
+          "room_setpoint_entity": "Optioneel. De kamertemperatuur die u wilt: een thermostaat (zijn doel), een input_number, een number of een sensor. Zonder deze wordt het Daikin-kamersetpoint (RT setpoint) gebruikt, anders de referentie-binnentemperatuur van het woningprofiel. Stel hem in als u op aanvoerwater regelt zonder Daikin-kamerthermostaat."
         }
       },
       "pendulum": {
@@ -244,6 +246,7 @@
           "threeway_valve": "3-wegklep naar het vat (aan = warm water)",
           "defrost": "Ontdooien",
           "compressor_hz": "Compressorfrequentie (de bridge noemt het rpm, het is Hz)",
+          "compressor_on": "Compressor aan/uit (als er geen frequentie is)",
           "leaving_r2t": "Aanvoer R2T",
           "leaving_r1t": "Aanvoer vóór de bijverwarming (R1T, water)",
           "inlet_r4t": "Retour R4T",
@@ -264,7 +267,8 @@
           "op_cooling": "Meestal `…_mode_climate_cooling`. Leeg zonder koeling.",
           "threeway_valve": "Meestal `…_dhw_valve_dhw_tank`. Leeg zonder warmwatervat.",
           "defrost": "Meestal `…_mode_defrost_active`.",
-          "compressor_hz": "Meestal `…_mode_compressor_rpm`.",
+          "compressor_hz": "Meestal `…_mode_compressor_rpm`. Niet elke bridge publiceert die: vul dan hieronder compressor aan/uit in.",
+          "compressor_on": "Meestal `…_mode_compressor`. Genoeg als de bridge geen frequentie publiceert (sommige hybrides); de frequentie gaat voor als beide ingevuld zijn.",
           "leaving_r2t": "Meestal `…_sensors_temperature_r2t_leaving_water`.",
           "leaving_r1t": "Meestal `…_sensors_temperature_r1t_hp2gas_water`.",
           "inlet_r4t": "Meestal `…_sensors_temperature_r4t_return_water`.",
@@ -348,15 +352,17 @@
           "sensors": {
             "name": "Sensoren",
             "data": {
-              "power_sensor_entity": "Vermogensensor (fallback)",
+              "power_sensor_entity": "Vermogensmeter (optioneel, aanbevolen)",
               "cop_sensor_entity": "COP-sensor",
               "indoor_temp_sensor": "Binnentemperatuur sensor",
+              "room_setpoint_entity": "Gewenste kamertemperatuur (optioneel)",
               "buh_power_sensor_entity": "Vermogensensor back-upverwarming (BUH)"
             },
             "data_description": {
-              "power_sensor_entity": "Optioneel. Fallback wanneer RPS niet beschikbaar is.",
+              "power_sensor_entity": "Optioneel, aanbevolen. Elektrisch vermogen van de warmtepomp uit een meter (W of kW, geen kWh), bijvoorbeeld een Shelly. Ingesteld is hij de eerste bron voor het elektrisch vermogen, het verbruik en elke COP; zonder meter wordt de ESPAltherma-waarde of een schatting gebruikt. Hij helpt ook draaien en stilstaan te onderscheiden als de compressorsnelheid (RPS) ontbreekt. Meet de meter ook de bijverwarming, laat dan de vermogenssensor van de bijverwarming leeg. Laat leeg om uit te schakelen.",
               "cop_sensor_entity": "Globale COP-sensor, b.v. sensor.altherma_global_cop.",
               "indoor_temp_sensor": "Optioneel. Voor de indoor_temp_avg feature (dim #10).",
+              "room_setpoint_entity": "Optioneel. De kamertemperatuur die u wilt: een thermostaat (zijn doel), een input_number, een number of een sensor. Zonder deze wordt het Daikin-kamersetpoint (RT setpoint) gebruikt, anders de referentie-binnentemperatuur van het woningprofiel. Stel hem in als u op aanvoerwater regelt zonder Daikin-kamerthermostaat.",
               "buh_power_sensor_entity": "Optioneel. Vermogensmeter van de back-upverwarming als die op een eigen groep zit (bv. sensor.weerstand_power). Wordt opgeteld bij de vermogensensor voor elektrisch vermogen en COP; niet gebruikt voor compressordetectie."
             }
           },
@@ -633,7 +639,9 @@
           "alert_agg_kmeans_retrain_stale_min": "K-means hertraining verouderd dedup-venster",
           "alert_agg_energy_daily_anomaly_min": "Energie-dagelijkse afwijking dedup-venster",
           "alert_agg_short_cycling_pattern_min": "Kort-cyclisch patroon venster",
-          "alert_agg_cop_physically_impossible_min": "Fysiek onmogelijke COP-venster"
+          "alert_agg_cop_physically_impossible_min": "Fysiek onmogelijke COP-venster",
+          "alert_agg_blueprint_manual_change_min": "Venster handmatige wijziging tijdens blueprint",
+          "alert_agg_blueprint_hunting_min": "Venster blueprint pendelt"
         },
         "data_description": {
           "alert_agg_pendulum_hourly_min": "Standaard 60 min.",
@@ -656,7 +664,9 @@
           "alert_agg_kmeans_retrain_stale_min": "K-means hertraining verouderd dedup-venster",
           "alert_agg_energy_daily_anomaly_min": "Energie-dagelijkse afwijking dedup-venster",
           "alert_agg_short_cycling_pattern_min": "Standaard 60 min.",
-          "alert_agg_cop_physically_impossible_min": "Standaard 1440 min."
+          "alert_agg_cop_physically_impossible_min": "Standaard 1440 min.",
+          "alert_agg_blueprint_manual_change_min": "Standaard 360 min (6 u).",
+          "alert_agg_blueprint_hunting_min": "Standaard 1440 min (24 u)."
         }
       },
       "notifications_test_menu": {
@@ -757,7 +767,9 @@
           "ref_indoor_c": "Referentie-binnentemperatuur",
           "calc_heat_loss_w": "Berekend warmteverlies (installateur)",
           "outdoor_sensor_entity": "Buitensensor (optioneel)",
-          "room_source": "Kamertemperatuur van"
+          "room_source": "Kamertemperatuur van",
+          "weather_entity": "Weersverwachting (optioneel)",
+          "lwt_trim_forecast": "Voorspellend correctie-advies"
         },
         "data_description": {
           "floor_area_m2": "Verwarmde oppervlakte in m². Nodig voor W/m² en de isolatieklasse. 0 = niet ingesteld.",
@@ -769,7 +781,9 @@
           "ref_indoor_c": "Binnentemperatuur van de piekvraagberekening. Standaard 20.",
           "calc_heat_loss_w": "Warmteverlies bij de ontwerptemperatuur uit de berekening van de installateur (W), vergeleken met de gemeten waarde. 0 = niet ingesteld.",
           "outdoor_sensor_entity": "Een buitentemperatuursensor in de schaduw voor de gebouwwaarden, in plaats van de eigen sensor van het toestel (die zon en ontdooien kunnen beïnvloeden). Leeg = sensor van het toestel.",
-          "room_source": "Welke kamermeting de gebouwwaarden gebruiken. Automatisch: de kamersensor uit de setup (Configureren → Toestel), anders de eigen meting van de warmtepomp of P1/P2-thermostaat. Gemiddelde van beide: het gemiddelde van de twee als ze binnen 3 K liggen (twee kamers zeggen meer over de hele woning)."
+          "room_source": "Welke kamermeting de gebouwwaarden gebruiken. Automatisch: de kamersensor uit de setup (Configureren → Toestel), anders de eigen meting van de warmtepomp of P1/P2-thermostaat. Gemiddelde van beide: het gemiddelde van de twee als ze binnen 3 K liggen (twee kamers zeggen meer over de hele woning).",
+          "weather_entity": "Een weer-entiteit met een verwachting per uur (temperatuur, bewolking). De warmtevraag-prognose gebruikt die dan voor de rest van vandaag en morgen in plaats van de buitentemperatuur van vandaag. Leeg = geen verwachting. Gratis, zonder account of API-sleutel: Open-Meteo Enhanced (open_meteo_local; bewolking per uur, lokale dagen). Zonder verwachting herhaalt de prognose het weer van vandaag.",
+          "lwt_trim_forecast": "Uit: er wordt niets berekend. Adviseren: Daikin Cycle ML kijkt vooruit over de reactietijd van de vloer (weersverwachting, zon, gemeten warmteverlies) en publiceert hoeveel graden het aanvoerwater vanaf nu moet veranderen (sensor Aanbevolen LWT-correctie, 0 = zo laten); niets volgt het, het tabblad Regeling vergelijkt het met de stappen van de comfortbijsturing. Volgen: de comfortbijsturing-blueprint (1.2.1) stapt de kant op die het advies aangeeft, 1 K per wachttijd binnen zijn grenzen, nooit tegen een te koude of te warme kamer in, en gebruikt zijn kamerregel zolang het advies onbekend is. Vereist een weerentiteit en een geleerd warmteverlies."
         }
       }
     },
@@ -958,6 +972,21 @@
       },
       "building_heat_balance": {
         "name": "Warmtebalans woning"
+      },
+      "heat_forecast": {
+        "name": "Warmtevraag prognose"
+      },
+      "recommended_lwt_trim": {
+        "name": "Aanbevolen LWT-correctie"
+      },
+      "control": {
+        "name": "Regeling",
+        "state": {
+          "manual": "Handmatig",
+          "blueprint": "Blueprint",
+          "external": "Extern",
+          "mixed": "Blueprint + handmatig"
+        }
       }
     },
     "binary_sensor": {
@@ -1074,7 +1103,7 @@
     },
     "no_flow_heat_loss": {
       "title": "Warmteverlies heeft een debietmeting nodig",
-      "description": "Daikin Cycle ML meet het warmteverlies van je woning uit het waterdebiet van de warmtepomp × (aanvoer − retour). Tot nu toe had geen enkele dag een debietwaarde, dus het warmteverlies, het piekvermogen en de thermische batterij blijven onbekend.\n\nControleer of ESPAltherma `Flow sensor (l/min)` uitleest (of dat een debiet-entiteit gekoppeld is in de setup). Al de rest werkt zonder."
+      "description": "Daikin Cycle ML meet het warmteverlies van je woning uit het waterdebiet van de warmtepomp × (aanvoer − retour) tijdens het verwarmen. Tot nu toe had geen enkele gemeten dag een warmtewaarde, en de bron geeft nu geen waterdebiet, dus het warmteverlies, het piekvermogen en de thermische batterij blijven onbekend.\n\nControleer of ESPAltherma `Flow sensor (l/min)`, `Leaving water temp. after BUH (R2T)` (of vóór de BUH, R1T) en `Inlet water temp.(R4T)` uitleest (of dat deze entiteiten gekoppeld zijn in de setup). Dagen die uit de geschiedenis zijn opgebouwd tellen hier niet mee. Al de rest werkt zonder."
     }
   },
   "services": {
@@ -1324,11 +1353,19 @@
         },
         "period_type": {
           "name": "Periodetype",
-          "description": "day, week, month, year of season."
+          "description": "day, week, month, year, season, of range (willekeurige datums, met start en end)."
         },
         "period": {
           "name": "Periode",
-          "description": "2026-11-28, 2026-W48, 2026-11, 2026 of 2026/27. Leeg: de nieuwste."
+          "description": "2026-11-28, 2026-W48, 2026-11, 2026 of 2026/27. Leeg voor de nieuwste."
+        },
+        "start": {
+          "name": "Van",
+          "description": "Eerste dag van een datumbereik (periodetype range)."
+        },
+        "end": {
+          "name": "Tot",
+          "description": "Laatste dag van een datumbereik (periodetype range)."
         },
         "mode": {
           "name": "Modus",
@@ -1443,6 +1480,10 @@
         "room_source": {
           "name": "Kamertemperatuur van",
           "description": "Welke kamermeting de gebouwwaarden gebruiken. Automatisch: de kamersensor uit de setup (Configureren → Toestel), anders de eigen meting van de warmtepomp of P1/P2-thermostaat. Gemiddelde van beide: het gemiddelde van de twee als ze binnen 3 K liggen (twee kamers zeggen meer over de hele woning)."
+        },
+        "weather_entity": {
+          "name": "Weersverwachting",
+          "description": "Een weer-entiteit met een verwachting per uur voor de warmtevraag-prognose (rest van vandaag en morgen)."
         }
       }
     },
@@ -1453,6 +1494,148 @@
         "entry_id": {
           "name": "Configuratie-item",
           "description": "Configuratie-item-ID. Optioneel bij één warmtepomp."
+        }
+      }
+    },
+    "get_card_setup": {
+      "name": "Kaartinstellingen ophalen",
+      "description": "Wat het tabblad Instellingen van een native kaart toont: de versies, de instellingen die de kaart gebruikt (met de labels van Configureren), de gegevensstatus en de regels.",
+      "fields": {
+        "entry_id": {
+          "name": "Configuratie-item",
+          "description": "ID van het configuratie-item. Optioneel bij één warmtepomp."
+        },
+        "card": {
+          "name": "Kaart",
+          "description": "De native kaart."
+        },
+        "language": {
+          "name": "Taal",
+          "description": "Taal van de labels (en, nl, fr, it)."
+        }
+      }
+    },
+    "set_card_settings": {
+      "name": "Kaartinstellingen wijzigen",
+      "description": "Wijzig de instellingen van één native kaart (dezelfde opties en bereiken als Configureren). Alleen beheerders; een lege waarde zet de standaard terug. Opslaan herlaadt de integratie.",
+      "fields": {
+        "entry_id": {
+          "name": "Configuratie-item",
+          "description": "ID van het configuratie-item. Optioneel bij één warmtepomp."
+        },
+        "card": {
+          "name": "Kaart",
+          "description": "De native kaart."
+        },
+        "settings": {
+          "name": "Instellingen",
+          "description": "De te wijzigen opties, per optiesleutel, bv. short_run_threshold_min: 25."
+        }
+      }
+    },
+    "notify": {
+      "name": "Melding",
+      "description": "Stuur een bericht zoals Daikin Cycle ML zijn meldingen stuurt: naar het meldingsdoel uit Configureren, met de stille uren, anders als blijvende melding. Gebruikt door de officiële blueprints.",
+      "fields": {
+        "entry_id": {
+          "name": "Config-entry",
+          "description": "Config-entry-ID. Optioneel met één warmtepomp."
+        },
+        "message": {
+          "name": "Bericht",
+          "description": "De tekst die verstuurd wordt."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Optionele eerste regel, ook de titel van de blijvende melding."
+        },
+        "respect_quiet_hours": {
+          "name": "Stille uren respecteren",
+          "description": "Niet versturen tijdens de stille uren uit Configureren."
+        },
+        "persistent": {
+          "name": "Blijvende melding",
+          "description": "Ook in Home Assistant tonen. Leeg volgt Configureren (alleen als geen meldingsdoel het ontving)."
+        }
+      }
+    },
+    "report_action": {
+      "name": "Blueprint-actie melden",
+      "description": "Legt vast wat een officiële Daikin Cycle ML-blueprint net deed (een stap, stop, start, pauze, geweigerde schrijfactie...). Daikin Cycle ML toont dan wie de warmtepomp regelt, beoordeelt of de blueprint goed werkt en onthoudt de wachttijd en laatste synchronisatie, zodat geen helpers nodig zijn.",
+      "fields": {
+        "automation": {
+          "name": "Automatisering",
+          "description": "De automatisering of het script dat de blueprint uitvoerde (this.entity_id)."
+        },
+        "blueprint": {
+          "name": "Blueprint",
+          "description": "Bestandsnaam van de blueprint zonder .yaml."
+        },
+        "version": {
+          "name": "Versie",
+          "description": "Versie van de blueprint."
+        },
+        "kind": {
+          "name": "Soort",
+          "description": "step, stop, start, hold, release, pause, resume, sync, refresh, refused of notify."
+        },
+        "entity": {
+          "name": "Entiteit",
+          "description": "De entiteit die geschreven werd."
+        },
+        "old": {
+          "name": "Oude waarde",
+          "description": "De waarde voor het schrijven."
+        },
+        "new": {
+          "name": "Nieuwe waarde",
+          "description": "De geschreven waarde."
+        },
+        "reason": {
+          "name": "Reden",
+          "description": "Waarom, in een paar woorden."
+        },
+        "cooldown_h": {
+          "name": "Wachttijd",
+          "description": "De wachttijd van de blueprint in uren (bepaalt het stabiliseren)."
+        },
+        "target": {
+          "name": "Doel-kamertemperatuur",
+          "description": "De kamertemperatuur waar de blueprint naar stuurt."
+        },
+        "at_limit": {
+          "name": "Op de grens",
+          "description": "De nieuwe waarde is de laagste of hoogste die de blueprint mag instellen."
+        },
+        "paused": {
+          "name": "Gepauzeerde automatiseringen",
+          "description": "Automatiseringen die de leerfase-bewaker pauzeerde."
+        },
+        "entry_id": {
+          "name": "Config-entry",
+          "description": "Config-entry-ID. Optioneel met één warmtepomp."
+        }
+      }
+    },
+    "set_blueprint_active": {
+      "name": "Blueprint aan- of uitzetten",
+      "description": "Zet een automatisering die een officiële Daikin Cycle ML-blueprint gebruikt aan of uit. Bij aanzetten worden de blueprints die ermee zouden botsen uitgezet (tenzij je anders kiest).",
+      "fields": {
+        "automation": {
+          "name": "Automatisering",
+          "description": "De automatisering die de blueprint gebruikt."
+        },
+        "active": {
+          "name": "Actief",
+          "description": "Aan of uit."
+        },
+        "turn_off_conflicting": {
+          "name": "Botsende blueprints uitzetten",
+          "description": "Zet de blueprints uit die niet samen met deze mogen draaien."
+        },
+        "entry_id": {
+          "name": "Config-entry",
+          "description": "Config-entry-ID. Optioneel met één warmtepomp."
         }
       }
     }
@@ -1535,6 +1718,22 @@
         "unit": "Alleen warmtepomp / thermostaat",
         "combined": "Gemiddelde van beide"
       }
+    },
+    "card_setup_card": {
+      "options": {
+        "daily_summary": "Dagoverzicht",
+        "efficiency": "Efficiëntie",
+        "performance": "WP-prestaties",
+        "reports": "Rapporten",
+        "building": "Gebouw"
+      }
+    },
+    "lwt_trim_forecast": {
+      "options": {
+        "off": "Uit",
+        "advise": "Adviseren (schaduw, niets volgt het)",
+        "follow": "Volgen (de comfortbijsturing stapt de kant op die het aangeeft)"
+      }
     }
   },
   "exceptions": {
@@ -1561,6 +1760,18 @@
     },
     "building_recompute_failed": {
       "message": "De gebouwwaarden konden niet worden herberekend. Zie het logboek."
+    },
+    "report_range_needs_dates": {
+      "message": "Een datumbereik heeft een begin- en een einddatum nodig."
+    },
+    "setting_not_allowed": {
+      "message": "{key} is geen instelling van de kaart {card}."
+    },
+    "setting_invalid": {
+      "message": "{value} is geen geldige waarde voor {key}."
+    },
+    "not_a_blueprint": {
+      "message": "{entity} gebruikt geen officiële Daikin Cycle ML-blueprint."
     }
   }
 }

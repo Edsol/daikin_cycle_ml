@@ -16,7 +16,7 @@ Automations to copy: [Recipes](RECIPES.md).
 
 | Kind | Count | Notes |
 |---|---|---|
-| Sensors | 58 | 3 only on hybrid installs |
+| Sensors | 60 | 3 only on hybrid installs |
 | Binary sensors | 20 | 2 only on hybrid installs; 3 diagnostic ones are off by default |
 | Services | 19 | Developer tools → Actions, or in automations |
 | Repair issues | 13 | Settings → System → Repairs |
@@ -40,12 +40,13 @@ Entity ids are shown for an English install
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `cycle_state` | | `idle` or `running` |
+| `cycle_state` | | `idle` or `running`. Its attributes `entity_map`, `controls` and `automation` feed the [blueprints](BLUEPRINTS.md#how-the-auto-detection-works) (the first two are not recorded) |
+| `control` | | Who controls the heat pump ([#574](https://github.com/elRadix/daikin_cycle_ml/issues/574)): `manual`, `blueprint`, `mixed` or `external` ([blueprints](BLUEPRINTS.md#who-controls-the-heat-pump)). Attributes: `verdict` (worst of the active blueprints), `active`, `controllers` (per automation: blueprint, version, role, entities, `last` per kind, `paused`, `cooldown_h`, `target`, `recent`, `verdict`, `reason`, counts), `blueprints` (every automation / script using an official blueprint: `enabled`, `allowed`, `blocked_by`, `verdict`), `blocked`, `controlled_entities`, `manual_changes_24h`, `external_changes_24h`, `readbacks_24h` (P1/P2 reporting a recent write back), `changes`, `suggestions`, `tuned` (per automation: the house settings, wider after it hunted, [#625](https://github.com/elRadix/daikin_cycle_ml/issues/625)), `blueprints.<automation>.house` / `level` / `sync` (reads the house settings; tuning steps; inputs that differ), `blueprint_catalog` (version and import URL of every official blueprint in this release), `unit_control` (control method, setpoint mode and whether the comfort trim can work on this unit, [#629](https://github.com/elRadix/daikin_cycle_ml/issues/629)) (`controllers`, `changes`, `controlled_entities`, `tuned`, `blueprint_catalog` not recorded) |
 | `current_cycle` | | The run in progress: mode, start, duration, live score |
 | `last_cycle` | score | Quality (0-100) of the last closed cycle; attributes below |
 | `cycles_today` | | Cycles started today, short transient runs included (`non_transient_cycles_today` without them). The daily summary's `runs` also counts a run carried over from yesterday; `compressor_starts_today` (native) counts every start the unit reports, restarts inside a run included |
 | `quality_today` | score | Mean quality of today's cycles |
-| `compressor_starts_today` | | Compressor starts today |
+| `compressor_starts_today` | | Compressor starts today (the unit's own count when it has one). `computed_count` / `per_mode`: runs that started today, the open run included; a heating ↔ hot-water split or a pump pulse is not a start |
 | `learned_thresholds` | min | The short-run threshold in use (learned, never below half the configured value); attributes `short_run_learned_min`, `good_off_min`, `target_cycles_per_day` |
 | `alerts_today` | | Alerts sent today; attributes per alert type with times |
 | `daily_summary_recent` | | Days with data; attributes `days` (per day and mode), `totals_by_mode`, `events_by_day` (backup heater minutes, defrosts) |
@@ -61,7 +62,7 @@ Entity ids are shown for an English install
 | Key | Unit | Meaning |
 |---|---|---|
 | `runtime_compressor_today` | s | Compressor runtime |
-| `runtime_buh_today` | s | Backup-heater runtime. `buh_energy_kwh_est`: from the backup-heater meter when one is set (`buh_energy_source: power_meter`), else step time × the step powers in Configure (`computed`) |
+| `runtime_buh_today` | s | Backup-heater runtime. `buh_energy_kwh_est`: from the backup-heater meter when one is set (`buh_energy_source: power_meter`), else step time × the step powers in Configure (`computed`). `defrost_s` / `outside_defrost_s`: the part during a defrost and the 15 minutes after it (water protection, nothing to act on) and the rest; the cards, reports, the `buh_excessive` alert and the cycle score judge only the rest |
 | `defrost_count_today` | | Defrosts |
 | `defrost_duration_today` | s | Time in defrost |
 | `duty_cycle_today` | % | Share of the day the compressor ran |
@@ -79,7 +80,7 @@ Energy dashboard reads them directly.
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `thermal_power_live` | kW | Heat output now: flow × 4.18 × ΔT / 60, else power × COP. Attributes: the inputs (`input_power_w`, `input_cop`, `input_flow_lmin`, `input_dt_k`, `input_rps`, `calculation_source`) and live temperatures (`lwt_c`, `lwt_after_buh_c`, `return_c`, `outdoor_c`, `lw_setpoint_c`, `room_c`, `room_setpoint_c`, `refrigerant_liquid_c`) |
+| `thermal_power_live` | kW | Heat output now: flow × 4.18 × ΔT / 60, else power × COP. Attributes: the inputs (`input_power_w`, `input_cop`, `input_flow_lmin`, `input_dt_k`, `input_rps`, `calculation_source`) and live temperatures (`lwt_c`, `lwt_after_buh_c`, `return_c`, `outdoor_c`, `lw_setpoint_c`, `room_c`, `room_setpoint_c`, `refrigerant_liquid_c`); `lwt_tracking` (#623): the last hour of settled heating (`hold`, `gap_k`, `collected_min`, `rps`), read by the Performance card |
 | `electrical_power_estimated` | W | Electrical input now (diagnostic). `source`: `power_meter`, `espaltherma_v2_stats`, `inverter_estimated_v1` or `none`; see [Configuration](CONFIGURATION.md) for the priority |
 
 ### 2.4 COP
@@ -96,12 +97,13 @@ Energy dashboard reads them directly.
 | `spf_season` | SPF | Seasonal performance factor since the season start month (option) |
 | `spf_ytd` | SPF | Since 1 January |
 | `scop_running_365d` | SPF | Rolling 365 days |
-| `last_month_report` | COP | COP of the last finished month; attributes `period`, `el_kwh`, `th_kwh`, `el_per_dd`, `cop_vs_previous_pct`, `cop_vs_last_year_pct`, `verdict_vs_previous`, `verdict_vs_last_year`, `coverage_days` ([Reports](REPORTS.md)) |
+| `last_month_report` | COP | COP of the last finished month; attributes `period`, `el_kwh`, `th_kwh`, `el_per_dd`, `cop_vs_previous_pct`, `cop_vs_last_year_pct`, `verdict_vs_previous`, `verdict_vs_last_year`, `verdict_by_vs_previous` / `_last_year` (the metrics that are not *good*), `cop_matched_vs_previous_pct` / `_last_year_pct` (COP at the same outdoor temperature, what the verdict judges), `coverage_days` (share of the days with data, 1 = every day), `days_with_data`, `days_in_period` ([Reports](REPORTS.md)) |
 | `degree_days_today` | DD | Degree days so far today in your scheme (Configure → Advanced → Season); attributes `today_all` (every scheme), `yesterday`, `season_dd`, `season_since`, `outdoor_mean_today` |
 | `heat_per_degree_day` | kWh/DD | Space-heating heat per degree day over the last 7 complete days; attributes `week`, `month` (30 days), `season` and `last_season` (the same stretch one year earlier, with `dd_all`), each with `kwh`, `dd`, `days` |
 | `building_heat_loss` | W/K | Heat-loss coefficient UA of the house, fitted from the day rows; unknown until 14 valid days with 6 K outdoor spread; attributes `ua_w_k_learning`, `sigma_w_k`, `gains_w`, `solar_w`, `r2`, `valid_days`, `rejected`, `balance_point_c`, `reason`, `ua_night_w_k` / `nights` (steady-night check), `turnover_c` and `pmin` (heat at minimum compressor speed), `points` (one per valid day, not recorded) |
 | `building_peak_load` | kW | Heat needed at the design temperature (option `design_temp_c`, default -7 °C) and 20 °C indoor (`ref_indoor_c`); attributes `at_comfort_kw` at your measured room temperature, `installer_calc_w` / `installer_diff_pct` (Configure → Home profile) and `profile` |
 | `building_specific_load` | W/m² | Peak load per m² (needs the option `floor_area_m2`); attribute `class` (passive / very_good / good / moderate / poor) once the fit is precise |
+| `heat_forecast` | kWh | Today's expected electricity for heating and hot water ([#547](https://github.com/elRadix/daikin_cycle_ml/issues/547)): the hours so far at their measured outdoor temperature, the rest at the latest one. Attributes: `expected_so_far_kwh`, `actual_so_far_kwh`, `delta_kwh`, `delta_pct`, `progress`, `today_heat_kwh`, `dhw_kwh`, `cop_expected`, `t_out_so_far`, `t_out_now`, `tomorrow_heat_kwh`, `tomorrow_el_kwh`, `tomorrow_cop`, `tomorrow_t_out`, `forecast_error_pct` / `forecast_bias_pct` / `forecast_hit_pct` / `forecast_days` (last 14 days), `yesterday`, `confidence` (learning / low / medium / high), `source` (`persistence`, or `forecast` with a weather entity: then also `rest_t_out`, `tomorrow_sun_h`, `tomorrow_cloud_pct`, `weather_entity`, `weather_error`), `reason`, `learning`, `hourly` (per hour: `t_out`, `heat_exp`, `el_exp`, `el`, `cum_exp`, `cum_el`; not recorded) |
 | `building_heat_balance` | kW | Space heat of the heat pump now minus what the house loses now (needs the measured heat loss); attributes `mode` (charging / full / discharging / off), `heat_pump_kw`, `house_loss_kw`, `stored_kwh`, `capacity_kwh`, `level_pct`, `keeps_warm_min`, `turnover_c`, `heating_limit_c`, `settled` (thermal battery: underfloor heating and floor area in Configure → Home profile) |
 
 The building sensors, how they are measured and the home profile: [Building](BUILDING.md).
@@ -114,15 +116,16 @@ means and SPF include backup-heater time: that is what you pay for.
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `cop_vs_datasheet_pct` | % | Live COP against the datasheet COP at the same outdoor and water temperature; 0 = on spec. Attributes `cop_datasheet_live`, `reference_point`, `reference_distance_k`, `band` (`on_spec`, `below_spec`, `critical`) |
+| `cop_vs_datasheet_pct` | % | Live COP against the datasheet COP at the same outdoor and water temperature; 0 = on spec. Attributes `cop_datasheet_live`, `reference_point`, `reference_distance_k`, `reference_lwt_c`, `defrost_dip`, `not_judged`, `power_estimated`, `band` (`on_spec`, `below_spec`, `critical`; `power_estimated` / `low_output` when it is not judged, #569) |
 | `cop_normalized_a7w35` | COP | Your COP scaled to A7/W35 with the datasheet's own ratio |
 | `hp_specs` | | Model data in use (diagnostic): datasheet values with their source, your model profile, learned compressor range and maximum heat, `target_dt_k`; with the [P1/P2 bridge](P1P2.md#5-field-settings) also `installer_settings` and `installer_target_dt_k` |
 | `cop_degradation_status` | | `none`, `info`, `warning` or `critical` |
-| `cop_degradation_week_pct` | % | This week against last week at matching outdoor temperatures; negative = worse |
+| `cop_degradation_week_pct` | % | This week against last week at matching outdoor temperatures; negative = worse. Hours with a defrost or the backup heater are left out (a run up to 3 h with one is left out whole) |
 | `cop_trend_30d` | % | 30-day regression trend |
 
 The `cop_vs_datasheet_low` alert fires when the mean of a steady hour of
-heating is more than 10 % below spec ([Alerts](ALERTS.md)).
+heating is more than 10 % below spec ([Alerts](ALERTS.md)); never on an
+estimated electricity or below 30 % of the rated output (#569).
 
 ### 2.6 Heating-curve advice
 
@@ -138,15 +141,59 @@ heating is more than 10 % below spec ([Alerts](ALERTS.md)).
 | `besparing_cop_pct` | Expected COP gain |
 | `betrouwbaarheid` | Confidence 0-1 |
 | `bucket`, `samples`, `buckets` | Current outdoor band, its samples, all bands |
-| `tracking_error` | Water temperature minus setpoint |
+| `tracking_error` | Setpoint minus the water temperature of the settled hour (see below) |
+| `tracking_hold`, `tracking_window` | Why the tracking was not judged (`collecting`, `rising`, `target_raised`, `held_back`), and the time frame behind it (`collected_min`, `gap_k`, `rps`) |
+| `room_window` | The room temperature the advice read (`room_c`) and over how many minutes (`collected_min`; none: one live reading, which only guards) |
 | `comfort_cap`, `err_indoor` | Comfort guard and room error |
-| `reason` | Why: `no_recent_heating`, `dhw_active`, `buh_active`, `within_deadband`, `room_warm_enough`, `comfort_floor_reached`, `comfort_ceiling_reached`, `unit_tracking_behind`, `low_confidence`, `no_indoor_sensor` |
+| `reason` | Why: `no_recent_heating`, `dhw_active`, `buh_active`, `within_deadband`, `room_warm_enough`, `room_too_warm`, `room_above_setpoint`, `room_below_setpoint`, `comfort_floor_reached`, `comfort_ceiling_reached`, `unit_tracking_behind`, `low_confidence`, `no_indoor_sensor` |
+| `overheating` | Days of the last week whose mean room temperature stayed more than 0.3 K above `comfort_max_c` while the unit heated (`days`, `max_excess_k`) |
+| `curve_flatness` | Water temperature spread over the outdoor bands with 20+ samples; `flat` when it changes 2 K or less over 10 K or more of outdoor temperature (a fixed flow temperature) |
 
 Raising is only advised when the room is more than 0.5 K below its
 setpoint (or below `comfort_min_c` without a room setpoint); lowering never
-while the room is cold. The room comes from `indoor_temp_sensor`, else the
+while the room is cold.
+
+#623: the advice reads a time frame, never one reading. The water is
+judged on the last hour of settled heating (steady heating, from 30 min
+into a run, 20 min after a defrost, no backup heater), once it holds 30
+minutes of it; below its target it is not judged while it still rises,
+after a raised target, or with the compressor under 85 % of its top speed
+(the unit holds back on purpose). The room is read over the last hour
+(30 minutes at least). A settled room more than 1 K above its setpoint
+gets `lower_lwt` (`room_above_setpoint`, 1 °C per 0.5 K, at most 3), also
+on a curve equal to its history; more than 0.5 K below gets `raise_lwt`
+(`room_below_setpoint`) only when the water was judged to reach its target.
+See [Advice](ADVICE.md). A room whose day mean stayed above `comfort_max_c`
+in the last 3 days gets `lower_lwt` with reason `room_too_warm`: one step
+per 0.2 K above the maximum, 1 to 3 °C. The room comes from `indoor_temp_sensor`, else the
 controller's room sensor. Samples taken with the backup heater on are left
 out.
+
+#### Forecast trim advice
+
+`recommended_lwt_trim` (K, opt-in: Configure → Home profile →
+`lwt_trim_forecast`, or the Efficiency card's Control tab; [#596](https://github.com/elRadix/daikin_cycle_ml/issues/596)): how
+many kelvin the leaving water should change from now (0 = keep it),
+looking ahead over the floor's response time. Unknown while off or while an input is missing
+(`reason_unknown`). *Advise* (shadow mode): nothing follows it, and the
+blueprints find it under the key `recommended_lwt_trim_shadow`. *Follow*:
+the key is `recommended_lwt_trim` and the comfort trim blueprint (1.2.1)
+steps the way it points. How it is computed:
+[ML §11](ML.md#11-forecast-trim-advice).
+
+| Attribute | Meaning |
+|---|---|
+| `enabled`, `mode`, `shadow` | Option on; `advise` or `follow`; `shadow` true while nothing follows it |
+| `reason_unknown` | `disabled`, `not_computed`, `heat_loss_not_learned`, `no_forecast`, `forecast_stale`, `curve_learning`, `cooling`, `source_stale`, `no_room`, `no_target`, `no_lwt`, `no_outdoor`, `no_heat_demand`, `dhw`, `defrost`, `collecting_room` (#623: the room error is the mean of the last hour, read once 15 min of readings are in) |
+| `held_by` | Last value kept during hot water or defrost (45 min) or a short input gap (30 min) |
+| `drivers` | Contribution in K of `sun`, `cold_ahead`, `mild_ahead` and `room_error` |
+| `raw_k` | Advice before rounding, limits and the one-step rule |
+| `window_h` | Hours looked ahead (radiators and fan coils 1, mixed 3, underfloor the screed in cm, 3-12) |
+| `outdoor_now_c`, `outdoor_ahead_c`, `effective_outdoor_c` | Outdoor now, forecast mean over the window, and that mean with the sun as extra warmth |
+| `forecast_shift_k`, `outdoor_source` | Shift that aligns the forecast to the outdoor sensor (sensor − forecast now, smoothed over an hour); `sensor`, or `forecast` when there is no outdoor reading (then no shift) |
+| `curve_lwt_c`, `required_lwt_c` | Water setpoint now and the one the window needs |
+| `room_error_k`, `comfort_override` | Target minus room; true when the room overruled the forecast |
+| `cloud_pct`, `heating_system`, `confidence`, `since` | Forecast clouds, emitters used, 0-1, time of the last change |
 
 ### 2.7 Hybrid (EVLQ only)
 
@@ -210,6 +257,9 @@ the UI).
 | `recompute_kmeans` | `days` (28) | Retrains the clusters and reports the result |
 | `run_maintenance` | `cycle_retention_days`, `alert_retention_days`, `vacuum` | Prunes old rows and optionally runs VACUUM now |
 | `send_test_notification` | `message`, `target`, `alert_kind`, `ignore_filters` | Sends a test; `alert_kind: all_alerts` sends one of every alert ([Alerts](ALERTS.md)) |
+| `notify` | `message`, `title`, `respect_quiet_hours` (on), `persistent` | Sends a message like the integration's alerts: Configure's notify target, quiet hours, else a persistent notification; used by the [blueprints](BLUEPRINTS.md#notifications) |
+| `report_action` | `automation`, `blueprint`, `version`, `kind`, `entity`, `old`, `new`, `reason`, `cooldown_h`, `target`, `at_limit`, `paused` | Called by the blueprints after each write; feeds the `control` sensor and keeps the cooldown, last sync and paused automations ([blueprints](BLUEPRINTS.md#who-controls-the-heat-pump)) |
+| `set_blueprint_active` | `automation`, `active`, `turn_off_conflicting` (on) | Turns an automation that uses an official blueprint on or off; on also turns off the blueprints it may not run with |
 | `set_model_profile` | `fields`, `points`, `reset` | Sets your own datasheet values or points for the model; empty = back to the datasheet (the Performance card uses it) |
 | `import_datasheet` | `payload`, `source_url` | Imports a datasheet for a model (required: `family`, `kw`, `lwt_min`, `lwt_max`, `nom_cop`; optional `points` and more) |
 | `remove_user_datasheet` | `model_key` | Removes an imported datasheet |
@@ -221,8 +271,10 @@ the UI).
 | `rebuild_reports` | `full` | Builds the reports now; `full` clears and rebuilds them from the kept history |
 | `set_home_profile` | `floor_area_m2`, `home_type`, `build_period`, `heating_system`, `screed_thickness_cm`, `design_temp_c`, `ref_indoor_c`, `calc_heat_loss_w`, `outdoor_sensor_entity`, `room_source` | Changes the home profile (left out = kept, `null` = cleared); reloads the integration ([Building](BUILDING.md#11-services)) |
 | `recompute_building` | | Fills days missing building values from the kept history and refits the heat loss now ([Building](BUILDING.md#11-services)) |
+| `get_card_setup` | `card`, `language`, `entry_id` | What a native card's Setup tab shows: its settings with Configure's labels, help and ranges, the status of every input it needs (missing room sensor, weather, power meter, ...) and the rules it judges by |
+| `set_card_settings` | `card`, `settings`, `entry_id` | Saves settings from a native card's Setup tab: only that card's own Configure options, within Configure's ranges, administrators only (`null` restores the default); reloads the integration |
 
-Services that return data (`export_*`, `recompute_*`, `set_model_profile`, `get_report`, `rebuild_reports`, `set_home_profile`)
+Services that return data (`export_*`, `recompute_*`, `set_model_profile`, `get_report`, `rebuild_reports`, `set_home_profile`, `get_card_setup`, `set_card_settings`)
 can be called with *Return response* in Developer tools.
 
 ## 6. Repair issues

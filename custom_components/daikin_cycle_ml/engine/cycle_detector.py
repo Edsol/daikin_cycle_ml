@@ -9,6 +9,7 @@ from ..const import (
     ATTR_3WAY_VALVE,
     ATTR_BUH_STEP1,
     ATTR_BUH_STEP2,
+    ATTR_COMPRESSOR_ON_P1P2,
     ATTR_COP,
     ATTR_DEFROST_OPERATION,
     ATTR_FLOW_SENSOR,
@@ -22,6 +23,7 @@ from ..const import (
     ATTR_WATER_PUMP_OPERATION,
     DEFAULT_COMPRESSOR_RPS_THRESHOLD,
     DEFAULT_FALLBACK_POWER_THRESHOLD_W,
+    DEFROST_BUH_RECOVERY_S,
     MAX_CYCLE_DURATION_S,
     MAX_THERMAL_KW,
     MIN_THERMAL_SAMPLES,
@@ -156,6 +158,10 @@ def detect_compressor_on(
     rps = _safe_float(attrs.get(ATTR_INV_FREQUENCY_RPS))
     if rps is not None and rps > rps_thr:
         return True
+    # #615: a P1/P2 bridge without the frequency reports the compressor on/off
+    p1p2_on = attrs.get(ATTR_COMPRESSOR_ON_P1P2)
+    if rps is None and p1p2_on in ("ON", "OFF"):
+        return bool(p1p2_on == "ON")
     # #514: power is evidence only while the unit's speed is unknown, or no
     # backup heater runs: a meter that carries the backup heater (P1 phase)
     # read 3 kW at a valid 0 rps and opened a 2 min "hot-water run"
@@ -270,6 +276,8 @@ class CycleDetector:
         self._outdoor_samples: list[float] = []
         self._buh_used = False
         self._buh_s: float = 0.0  # #421: step-weighted BUH seconds
+        self._now: float | None = None
+        self._defrost_seen_ts: float | None = None  # last tick with a defrost
         self._tick_dt: float = 0.0
         self._defrost_s: float = 0.0  # #421: defrost seconds in the cycle
         self._defrost_used = False
@@ -469,11 +477,19 @@ class CycleDetector:
         if out is not None:
             self._outdoor_samples.append(out)
         steps = int(_is_on(attrs, ATTR_BUH_STEP1)) + int(_is_on(attrs, ATTR_BUH_STEP2))
-        if steps:
+        defrost = _is_on(attrs, ATTR_DEFROST_OPERATION)
+        now: float | None = getattr(self, "_now", None)
+        if defrost and now is not None:
+            self._defrost_seen_ts = now
+        last: float | None = getattr(self, "_defrost_seen_ts", None)
+        # BUH during a defrost and while the water recovers belongs to the
+        # defrost (its own penalty): it says nothing about the run
+        in_defrost = defrost or (last is not None and now is not None and now - last <= DEFROST_BUH_RECOVERY_S)
+        if steps and not in_defrost:
             self._buh_used = True
             # #421: BUH time per cycle, step 2 counts double (2 x 3 kW)
             self._buh_s += self._tick_dt * steps
-        if _is_on(attrs, ATTR_DEFROST_OPERATION):
+        if defrost:
             self._defrost_used = True
             self._defrost_s += self._tick_dt
         flow = _safe_float(attrs.get(ATTR_FLOW_SENSOR))
@@ -613,6 +629,7 @@ class CycleDetector:
         # #421: time this sample stands for (a gap > 5 min counts nothing)
         gap = now - prev_seen if prev_seen is not None else 0.0
         self._tick_dt = gap if 0.0 < gap <= MAX_TICK_GAP_S else 0.0
+        self._now = now
         """Process one sample. Returns cycle record on close, else None.
 
         R307: pump=OFF in RUNNING state is a soft signal, not a hard stop,
@@ -662,7 +679,14 @@ class CycleDetector:
         # phantom "short cycle" alerts on hybrid installs.
         if boiler_active and not on:
             if self._state == STATE_RUNNING:
-                return self._close(now)
+                # #648: the hybrid's gas boiler heats the water during a
+                # defrost; the run goes on once the defrost is over
+                if self._defrost_hold(attrs):
+                    return None
+                record = self._close(now)
+                # #648: the boiler took over; the pause after it is its turn
+                record["ended_by"] = "boiler"
+                return record
             return None
 
         # R307: RUNNING + pump=OFF -> tolerate pump-off while compressor runs.
@@ -714,12 +738,19 @@ class CycleDetector:
 
         # #454: the compressor stops inside a defrost (EDLA: 0 rps for ~2 min
         # in a 9 min defrost). That is part of the run, not its end.
+        if self._defrost_hold(attrs):
+            return None
+
+        return self._close(now)
+
+    def _defrost_hold(self, attrs: Mapping[str, Any]) -> bool:
+        """#454: keep the run open while the unit reports defrost, up to
+        DEFROST_HOLD_MAX_S of compressor stop."""
         if (
             _is_on(attrs, ATTR_DEFROST_OPERATION)
             and getattr(self, "_defrost_hold_s", 0.0) < DEFROST_HOLD_MAX_S
         ):
             self._defrost_hold_s = getattr(self, "_defrost_hold_s", 0.0) + self._tick_dt
             self._accumulate(attrs)
-            return None
-
-        return self._close(now)
+            return True
+        return False

@@ -1,5 +1,65 @@
 # Changelog — Daily Summary Card (native)
 
+## [1.5.1] - 2026-12-07
+
+### Fixed
+
+- **Quality** tab (#648): a day covered only by a run that started on an
+  earlier day (a heat pump running for days without stopping) showed no
+  score. It now shows that run's score as an open, dashed point and in the
+  day details ("run from an earlier day"). The period average and the
+  good / mid / low day counts still count each cycle once, on its start
+  day.
+
+## [1.5.0] - 2026-12-05
+
+### Added
+
+- A badge next to **⚙ Setup** says who controls the heat pump once an
+  automation uses a Daikin Cycle ML blueprint (#574): 🤖 *Controlled by
+  N blueprint(s)*, ✋ *Manual control*, orange when a blueprint needs a look
+  or a setting it controls was changed by hand. Tap it for the Control
+  sensor; the Efficiency card's Control tab has the details and the on / off
+  switches.
+
+## [1.4.1] - 2026-12-05
+
+### Fixed
+
+- Diagnostics **Download** (#572): the file is named
+  `daikin_cycle_ml_diagnostics_<date>_<time>.json` (for example
+  `..._2026-12-05_1430.json`). In the Home Assistant Android app it was
+  saved under a random name; the app now gets the file with this name.
+
+## [1.4.0] - 2026-12-05
+
+### Added
+
+- **Setup** tab (#588): versions, the status of every input the card
+  needs with what to do when one is missing, the rules and numbers it
+  judges by, its own Configure settings (an administrator can save them),
+  links to the docs, a prefilled bug report and the diagnostics buttons
+  (moved here from the bottom of the card). EN / NL / FR / IT.
+
+## [1.3.0] - 2026-11-29
+
+### Added
+
+- **Italian** (`language: it`, or Home Assistant in Italian), contributed
+  by a user (#543). The visual editor offers *Italiano*; the card finds its
+  entities when their IDs were created in Italian; the diagnostics
+  download speaks Italian too.
+
+## [1.2.1] - 2026-11-29
+
+### Fixed
+
+- Home Assistant 2026.8+ device registry: the card finds its heat pump's
+  configuration entry through the device's `config_entry_id` first, the old
+  `config_entries` list only as a fallback. The list is removed in Home
+  Assistant 2027.8 and child devices never have it; the diagnostics
+  download and the services the card calls keep working.
+
 ## [1.2.0] - 2026-11-22
 
 ### Added

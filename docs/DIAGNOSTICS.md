@@ -13,10 +13,14 @@ and what each section helps to find.
 
 ## 1. Getting the file
 
-**Easiest: from a native card.** At the bottom of the Daily summary,
-Efficiency or Performance card, under *Diagnostics for a bug report*:
+**Easiest: from a native card.** Open **⚙ Setup** under any native card
+(Daily summary, Efficiency, Performance, Reports, Building); under *Help
+and bug reports*, *Report an issue* opens a bug report with the card, the
+versions and the model filled in, and *Diagnostics for a bug report* has:
 
-- **Download** saves `daikin_cycle_ml_diagnostics.json`;
+- **Download** saves `daikin_cycle_ml_diagnostics_<date>_<time>.json`
+  (for example `daikin_cycle_ml_diagnostics_2026-12-05_1430.json`), also
+  in the Home Assistant Android app;
 - **Copy** puts the same file on the clipboard, ready to paste into a
   [GitHub issue](https://github.com/elRadix/daikin_cycle_ml/issues/new/choose).
 
@@ -60,7 +64,7 @@ the ESPAltherma values. Read it first if that matters to you.
 | `clusters` | k-means centroids, labels, cycles per cluster, stale models | cluster sensors that look wrong |
 | `features` | the feature vector of the last closed cycle with its names | ML input that looks wrong |
 | `cop_analysis` | heating-curve advice state, outdoor bands with their best water temperature and COP, band edges, COP today, number of COP samples | curve advice and the Curve tab |
-| `database` | path, table counts, daily summaries, migrations, integrity, retention, pending COP samples, last vacuum | database errors, missing history |
+| `database` | path, table counts, daily summaries, migrations, integrity, retention, pending COP samples, last vacuum; `slow_ops`: calls that took 2 s or more, with the calls already running when each started (empty `busy_at_start` = it found the database free, the one that held it) | database errors, missing history |
 | `alerts` | which alerts were sent and when | missing or repeated notifications |
 | `bivalent` | hybrid and bivalent detection, boiler signals | boiler time counted as heat-pump time |
 | `defrost` | defrosts today, current defrost, 7-day limit | defrost alerts |
@@ -69,7 +73,7 @@ the ESPAltherma values. Read it first if that matters to you.
 | `entities`, `device` | the integration's entities and device as Home Assistant registered them | missing or disabled entities |
 | `runtime`, `sampling` | runtime counters and sampling details | today's runtime and COP sampling |
 | `notify_health` | failures per notify target | notifications that stopped |
-| `coordinator_timing` | slowest update, per step | a slow or blocked Home Assistant |
+| `coordinator_timing` | slowest update, per step; `late_tasks`: steps that outran their budget and how long they took | a slow or blocked Home Assistant |
 | `transitions` | recent detector state changes | short cycling, split runs |
 | `repairs` | open repair issues of the integration | setup problems |
 

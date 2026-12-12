@@ -26,7 +26,9 @@ COMP = ROOT / "custom_components/daikin_cycle_ml"
 FRONT = COMP / "frontend"
 PARTS = ["dcm-efficiency-data.js", "dcm-efficiency-assess.js", "dcm-efficiency-charts.js",
          "dcm-efficiency-verdicts.js", "dcm-efficiency-i18n.js", "dcm-efficiency-render.js",
-         "dcm-efficiency-diagnose.js"]
+         "dcm-efficiency-diagnose.js", "dcm-efficiency-control.js",
+         "dcm-efficiency-ctltext.js", "dcm-efficiency-ui.js", "dcm-efficiency-dyntext.js",
+         "dcm-efficiency-bpsync.js"]
 MAIN = "daikin-efficiency-card.js"
 # main file first, parts in reverse: the element waits for every part
 ORDER = [MAIN] + PARTS[::-1]
@@ -54,7 +56,7 @@ const out = { defined, tags: Object.keys(ctx.customElements._d), picker: win.cus
 for (const [name, c] of Object.entries(D.cases)) {
   const hass = { states: c.states, entities: c.entities, language: c.lang, locale: { language: c.lang } };
   const ids = P.data.resolveEntities(hass, c.config || {});
-  const buf = P.data.parseHistory(c.history || {}, ids);
+  const buf = P.data.parseHistory(c.history || {}, ids, (c.config || {}).room_entity);
   const now = Date.parse(c.now) / 1000;
   const m = P.data.buildModel(hass, c.config || {}, buf, now, c.range || '3h'); m.buf = buf;
   const a = P.assess.assess(m);
@@ -74,7 +76,10 @@ U.ds = [d.datasheetCop(pts, 7, 35), d.datasheetCop(pts, -7, 55), d.datasheetCop(
   /* only A7 points (ERGA06): 3 °C outdoor scales A7 with the Carnot ratio */
   d.datasheetCop([{ t_out: 7, t_lwc: 35, cop: 4.85 }], 3, 35), d.carnot(35, 3) / d.carnot(35, 7),
   /* beyond the warmest point (prod-1 at 8.2 °C) */
-  d.datasheetCop(pts, 8.2, 35), d.carnot(35, 8.2) / d.carnot(35, 7)];
+  d.datasheetCop(pts, 8.2, 35), d.carnot(35, 8.2) / d.carnot(35, 7),
+  /* #569: above the top LWT Carnot carries it down; the defrost dip without an A2 point */
+  d.datasheetCop(pts, 7, 60), d.carnot(60, 7) / d.carnot(55, 7),
+  d.defrostDip(2, [{ t_out: 7 }]), d.defrostDip(2, pts), d.defrostDip(-8, [])];
 U.fit = d.fitCurve([{ x: -10, y: 45, n: 1 }, { x: 0, y: 40, n: 3 }, { x: 10, y: 35, n: 2 }]);
 U.fitNone = d.fitCurve([{ x: 1, y: 30, n: 5 }]);
 U.buckets = d.bucketPoints({ '-4--2': { lwt: 36, cop: 4, n: 3 }, '-10-': { lwt: 40, n: 1 }, '20+': { lwt: 25, n: 1 }, '0-2': { lwt: 34 }, 'x': { lwt: 1 }, '2-4': {} });
@@ -132,12 +137,38 @@ def _set(case: dict, key: str, state=None, **attrs) -> dict:
     return case
 
 
+def _settled(case: dict, minutes: int = 60, run_h: float = 2.0, **live) -> dict:
+    """#623: an hour of settled heating as the card's history.
+
+    The tracker judges the last hour of settled heating, never one reading:
+    a scenario about the water's tracking needs that hour. The samples
+    repeat the live attributes (with ``live`` applied) every 3 min; the
+    compressor has run ``run_h`` hours, no hot water, defrost or backup
+    heater. Built on the real-integration fixture states (R397).
+    """
+    from datetime import datetime
+    now = datetime.fromisoformat(case["now"]).timestamp()
+    ids = {v["translation_key"]: k for k, v in case["entities"].items()}
+    tp = ids["thermal_power_live"]
+    st = case["states"][tp]
+    attrs = {**st["attributes"], **live}
+    rows = [{"s": st["state"], "lu": now - minutes * 60 + i * 180, "a": attrs} for i in range(minutes // 3 + 1)]
+    hist = {tp: rows, ids["compressor_running"]: [{"s": "on", "lu": now - run_h * 3600}]}
+    for key in ("defrost_active", "dhw_active", "buh_active"):
+        hist[ids[key]] = [{"s": "off", "lu": now - 24 * 3600}]
+    case = _set(case, "thermal_power_live", **live)
+    return {**case, "history": hist}
+
+
 def _scenarios() -> dict:
-    c = {lang: _case(lang) for lang in ("en", "nl", "fr")}
+    c = {lang: _case(lang) for lang in ("en", "nl", "fr", "it")}
     c["no_registry"] = {**_case("nl"), "entities": {}}
+    c["it_no_registry"] = {**_case("it"), "entities": {}}
     c["none"] = {**_case(), "states": {}, "entities": {}}
-    c["far_above"] = _set({**_case(), "history": {}}, "thermal_power_live", lwt_c=37.5)
-    c["below"] = _set({**_case(), "history": {}}, "thermal_power_live", lwt_c=32.4)
+    # #623: judged on an hour of settled heating (one reading only collects)
+    c["far_above"] = _settled(_case(), lwt_c=37.5)
+    c["below"] = _settled(_case(), lwt_c=32.4)
+    c["below_one_reading"] = _set({**_case(), "history": {}}, "thermal_power_live", lwt_c=32.4)
     c["dhw"] = _set(_case(), "dhw_active", "on")
     c["defrost"] = _set(_case(), "defrost_active", "on")
     warm = _set(_case(), "compressor_running", "off")
@@ -146,10 +177,18 @@ def _scenarios() -> dict:
     c["min_flow"] = {**_case(), "config": {"min_flow": 20}}
     c["no_flow"] = _set(_case(), "thermal_power_live", input_flow_lmin=0)
     c["short"] = _set(_case(), "compressor_starts_today", starts_last_hour=5)
-    c["room_cold"] = _set(_case(), "thermal_power_live", room_c=19.0)
-    c["room_warm"] = _set(_case(), "thermal_power_live", room_c=21.8)
+    # #623: the room is judged on its last hour
+    c["room_cold"] = _settled(_case(), room_c=19.0)
+    c["room_warm"] = _settled(_case(), room_c=21.8)
+    c["room_cold_one_reading"] = _set(_case(), "thermal_power_live", room_c=19.0)
     c["no_room"] = _set(_case(), "thermal_power_live", room_c=None)
     c["cop_low"] = _set({**_case(), "history": {}}, "thermal_power_live", input_cop=3.0)
+    # #569: no power meter / far below the rated output: shown, not judged
+    est = _set({**_case(), "history": {}}, "cop_vs_datasheet_pct", "-31", band="power_estimated", power_estimated=True)
+    c["cop_est"] = _set(est, "thermal_power_live", input_cop=3.0)
+    c["sheet_est"] = est
+    c["sheet_low_out"] = _set(_case(), "cop_vs_datasheet_pct", "-31", band="low_output")
+    c["cop_low_out"] = _set({**_case(), "history": {}}, "thermal_power_live", "0.9", input_cop=3.0)
     c["cop_suspect"] = _set({**_case(), "history": {}}, "thermal_power_live", input_cop=7.0)
     c["imbalance"] = _set({**_case(), "history": {}}, "thermal_power_live", input_power_w=1500)
     c["lower"] = _set(_case(), "heating_curve_advice", "lower_lwt", step_c=2, doel_setpoint=32.0, besparing_cop_pct=4.0, reason="")
@@ -164,6 +203,15 @@ def _scenarios() -> dict:
     c["degr"] = _set(_case(), "cop_degradation_status", "warning", week_pct=-9.0)
     c["defrost_bad"] = _set(_set(_case(), "runtime_buh_today", "0"), "defrost_duration_today", "12000")
     c["defrost_watch"] = _set(_set(_case(), "runtime_buh_today", "0"), "defrost_duration_today", "6000")
+    # prod-1 (v1.37.0): 9 min backup heater, all of it in 3 defrosts and their recovery;
+    # the heater still on 10 min after the last defrost
+    bd = _set(_case(), "runtime_buh_today", "541", defrost_s=540, outside_defrost_s=1)
+    bd = _set(bd, "defrost_count_today", "3", last_defrost_ts=1795093200 - 600)
+    c["buh_defrost"] = _set(bd, "buh_active", "on", step=1)
+    # the curve's cold end above the backup-heater limit, the heater never ran today
+    c["zone_no_buh"] = _set(json.loads(json.dumps(c["curve_buh"])), "runtime_buh_today", "0")
+    c["buh_outside"] = _set(_case(), "runtime_buh_today", "900", defrost_s=300, outside_defrost_s=600)
+    c["buh_late"] = _set(_set(_case(), "buh_active", "on", step=1), "defrost_count_today", last_defrost_ts=1795093200 - 7200)
     return c
 
 
@@ -174,8 +222,10 @@ def out() -> dict:
 
 def test_parts_load_in_any_order_and_register(out):
     # nothing is defined until the last part arrives
-    # main file + 7 parts (#42 added dcm-efficiency-diagnose.js): defined with the last one
-    assert out["defined"] == [0, 0, 0, 0, 0, 0, 0, 2]
+    # main file + 11 parts (#42 added dcm-efficiency-diagnose.js, #574 dcm-efficiency-control.js,
+    # #617 dcm-efficiency-ctltext.js + dcm-efficiency-ui.js, #623 dcm-efficiency-dyntext.js,
+    # #625 dcm-efficiency-bpsync.js): defined with the last one
+    assert out["defined"] == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
     assert out["tags"] == ["daikin-efficiency-card", "daikin-efficiency-card-editor"]
     assert [c["type"] for c in out["picker"]] == ["daikin-efficiency-card"]
 
@@ -190,11 +240,11 @@ def test_suffix_table_matches_translations(out):
         s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
         return re.sub(r"[^a-z0-9]+", "_", s).strip("_")
     tr = {lang: json.loads((COMP / f"translations/{lang}.json").read_text(encoding="utf-8"))["entity"]
-          for lang in ("en", "nl", "fr")}
+          for lang in ("en", "nl", "fr", "it")}
     for role, names in out["suffix"].items():
         plat = "binary_sensor" if role in out["binary"] else "sensor"
         expected = []
-        for lang in ("en", "nl", "fr"):
+        for lang in ("en", "nl", "fr", "it"):
             s = slug(tr[lang][plat][role]["name"])
             if s not in expected:
                 expected.append(s)
@@ -204,7 +254,7 @@ def test_suffix_table_matches_translations(out):
 def test_texts_complete_in_every_language(out):
     for table in ("i18n", "verdicts"):
         en = out[table]["en"]
-        for lang in ("nl", "fr"):
+        for lang in ("nl", "fr", "it"):
             assert set(out[table][lang]) == set(en), (table, lang)
             for k, v in en.items():
                 ph = lambda s: sorted(re.findall(r"\{(\w+)\}", json.dumps(s)))  # noqa: E731
@@ -219,7 +269,7 @@ def test_every_verdict_of_the_assessment_has_a_text(out):
     assert keys <= set(out["verdicts"]["en"])
 
 
-@pytest.mark.parametrize("lang", ["en", "nl", "fr", "no_registry"])
+@pytest.mark.parametrize("lang", ["en", "nl", "fr", "it", "no_registry", "it_no_registry"])
 def test_real_integration_renders_every_tab(out, lang):
     r = out["cases"][lang]
     assert r["ok"] is True and all(r["ids"].values()), r["ids"]
@@ -228,8 +278,25 @@ def test_real_integration_renders_every_tab(out, lang):
     for tab, html in r["html"].items():
         text = _text(html)
         assert not re.search(r"undefined|NaN|\{\w+\}|\[object", text), (lang, tab, text)
-        assert html.count('class="vd ') >= (1 if tab == "advice" else 2), tab
+        assert html.count('class="vd ') >= {"advice": 1, "control": 0}.get(tab, 2), tab
     assert r["html"]["live"].count("<polyline") >= 6
+
+
+def test_italian_verdicts_and_advice_are_written_out(out):
+    """#543: every verdict line and the main advice in Italian, never blank
+    and never English."""
+    en, it = out["cases"]["en"], out["cases"]["it"]
+    assert it["lang"] == "it" and it["v"] == en["v"]
+    for tab, html in it["html"].items():
+        if tab == "control":      # #574: no verdict lines (tests/test_574_control_card.py)
+            continue
+        lines = re.findall(r'<div class="vd \w+" data-vd="\w+" data-k="\w+">.*?</span><span>(.*?)</span></div>', html)
+        assert lines, tab
+        assert all(s.strip() for s in lines), tab
+        assert not set(lines) & set(re.findall(r'</span><span>(.*?)</span></div>', en["html"][tab])) - {""}, tab
+    adv = _text(it["html"]["advice"])
+    assert "Consiglio principale" in adv or "Tutto bene" in adv
+    assert "Resistenza ausiliaria" in adv or "resistenza ausiliaria" in adv
 
 
 def test_real_integration_verdicts(out):
@@ -246,6 +313,10 @@ def test_real_integration_verdicts(out):
 @pytest.mark.parametrize(("case", "key", "expected"), [
     ("far_above", "tracker", ["bad", "trk_far_above"]),
     ("below", "tracker", ["watch", "trk_below"]),
+    # #623: one reading below the target, no settled hour: collecting, not judged
+    ("below_one_reading", "tracker", ["info", "trk_collecting"]),
+    # #623: one cold reading against an hour at 20.4 ° (setpoint 20.5): comfortable
+    ("room_cold_one_reading", "comfort", ["good", "r_ok"]),
     ("dhw", "tracker", ["info", "trk_dhw"]),
     ("defrost", "tracker", ["info", "trk_defrost"]),
     ("defrost", "water", ["info", "w_defrost"]),
@@ -260,6 +331,10 @@ def test_real_integration_verdicts(out):
     ("no_room", "comfort", ["info", "r_none"]),
     ("cop_low", "cop", ["bad", "cop_low"]),
     ("cop_suspect", "cop", ["watch", "cop_suspect"]),
+    ("cop_est", "cop", ["info", "cop_est"]),
+    ("cop_low_out", "cop", ["info", "cop_low_out"]),
+    ("sheet_est", "sheet", ["info", "sh_est"]),
+    ("sheet_low_out", "sheet", ["info", "sh_low_out"]),
     ("imbalance", "balance", ["bad", "ba_bad"]),
     ("lower", "advice", ["watch", "ad_lower"]),
     ("adv_dhw", "advice", ["info", "ad_dhw"]),
@@ -270,9 +345,26 @@ def test_real_integration_verdicts(out):
     ("degr", "trend", ["watch", "tr_warning"]),
     ("defrost_bad", "events", ["bad", "ev_defrost_bad"]),
     ("defrost_watch", "events", ["watch", "ev_defrost_watch"]),
+    ("buh_defrost", "events", ["good", "ev_ok_defrost_buh"]),
+    ("buh_defrost", "tracker", ["info", "trk_defrost"]),
+    ("buh_outside", "events", ["watch", "ev_buh"]),
 ])
 def test_scenarios(out, case, key, expected):
     assert out["cases"][case]["v"][key] == expected
+
+
+def test_backup_heater_in_a_defrost_is_not_advice(out):
+    """BUH during a defrost and its recovery: told as normal, never an action."""
+    c = out["cases"]["buh_defrost"]
+    adv, today = _text(c["html"]["advice"]), _text(c["html"]["today"])
+    assert "Backup heater in use" not in adv and "Keep the water below" not in adv
+    assert "The backup heater ran 9 min during them to keep the water warm: normal, nothing to do." in today
+    assert "outside the defrosts" not in today
+    assert "ran 10 min today outside the defrosts" in _text(out["cases"]["buh_outside"]["html"]["today"])
+    zone = _text(out["cases"]["zone_no_buh"]["html"]["advice"])
+    assert "Water in the backup-heater range" in zone and "Backup heater in use" not in zone
+    # long after the last defrost the heater is real backup-heater use
+    assert "Backup heater in use" in _text(out["cases"]["buh_late"]["html"]["advice"])
 
 
 def test_scenario_texts(out):
@@ -308,7 +400,10 @@ def test_pure_helpers(out):
     assert u["ds"][2] == pytest.approx(4.5) and u["ds"][3] == pytest.approx((4.92 + 2.94) / 2)
     assert u["ds"][4] is None and u["ds"][5] is None
     # outside the datasheet points: nearest point x Carnot ratio (#435: ERGA06 has A7 only)
-    assert u["ds"][6] == pytest.approx(4.85 * u["ds"][7]) and u["ds"][6] < 4.85
+    # and #569: an A7-only datasheet at 3 C drops by 9 % x (7 - 3) / (7 - 2)
+    assert u["ds"][6] == pytest.approx(4.85 * u["ds"][7] * (1 - 0.09 * 4 / 5)) and u["ds"][6] < 4.85
+    assert u["ds"][10] == pytest.approx(2.94 * u["ds"][11]) and u["ds"][10] < 2.94
+    assert u["ds"][12] == pytest.approx(0.91) and u["ds"][13] == 1 and u["ds"][14] == 1
     assert u["ds"][8] == pytest.approx(4.92 * u["ds"][9]) and u["ds"][8] > 4.92
     assert u["fit"]["a"] == pytest.approx(40) and u["fit"]["b"] == pytest.approx(-0.5) and u["fit"]["spread"] == 20
     assert u["fitNone"] is None
@@ -361,8 +456,9 @@ const D = JSON.parse(fs.readFileSync(0, 'utf8'));
     out.lines = R().querySelectorAll('polyline').length;
     q('[data-range="30m"]').click(); out.range2 = q('.win.on').dataset.range;
     q('[data-act="adv"]').click(); out.adv = R().querySelectorAll('.vd[data-vd="liquid"]').length;
-    q('[data-act="help"]').click(); out.helpClosed = !q('.hb');
+    out.helpStartsClosed = !q('.hb');                                     // #617: Help starts closed
     q('[data-act="help"]').click(); out.helpOpen = !!q('.hb');
+    q('[data-act="help"]').click(); out.helpClosed = !q('.hb');
     q('[data-tab="curve"]').click(); out.curve = tab();
     /* #491: the live dot's pop-up is open; tapping another dot opens its own */
     const livePop = !!q('.pop[data-key="now"]');
@@ -419,7 +515,7 @@ def test_card_in_chromium():
         "binary_sensor.daikin_cycle_ml_buh_active"])
     assert r["first"] == "live" and r["range"] == "24h" and r["range2"] == "30m"
     assert r["lines"] >= 6 and r["adv"] == 1
-    assert r["helpClosed"] is True and r["helpOpen"] is True
+    assert r["helpStartsClosed"] is True and r["helpOpen"] is True and r["helpClosed"] is True
     assert r["curve"] == "curve" and r["detail"] is True
     assert r["today"] >= 3 and r["eff"] >= 3 and r["advice"] >= 2  # advice itself is the big box
     assert r["stable"] is True

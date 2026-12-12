@@ -162,9 +162,11 @@
       let ctl;
       if (f.num) {
         const shown = v === null || (Number(v) === 0 && f.num[0] === 0) ? "" : String(v);
-        ctl = `<input id="${id}" data-pf="${k}" type="number" inputmode="decimal" min="${f.num[0]}" max="${f.num[1]}" step="${f.num[2]}" value="${E(shown)}" placeholder="${E(T.not_set)}">`;
+        const ph = f.dflt === undefined ? T.not_set : P.model.fill(T.form.dflt, { v: fmt(m.lang)(f.dflt, 0) + " " + f.unit });
+        ctl = `<input id="${id}" data-pf="${k}" type="number" inputmode="decimal" min="${f.num[0]}" max="${f.num[1]}" step="${f.num[2]}" value="${E(shown)}" placeholder="${E(ph)}">`;
       } else if (f.entity) {
-        ctl = `<input id="${id}" data-pf="${k}" type="text" value="${E(v || "")}" placeholder="${E(T.form.none_entity)}">`;
+        const ph = f.entity === "weather" ? T.form.none_weather : T.form.none_entity;
+        ctl = `<input id="${id}" data-pf="${k}" type="text" value="${E(v || "")}" placeholder="${E(ph)}" autocomplete="off" spellcheck="false">`;
       } else {
         const cur = v || f.opts[0];
         ctl = `<select id="${id}" data-pf="${k}">` + f.opts.map((o) => `<option value="${o}"${o === cur ? " selected" : ""}>${E(T.choice[k][o])}</option>`).join("") + `</select>`;
@@ -172,7 +174,9 @@
       return `<label class="pf" for="${id}"><span>${E(T.p[k])}</span>${ctl}</label>`;
     };
     let html = m.profileSet ? "" : note(T.profile_empty);
-    html += `<div class="pfs">` + m.profile.map((p) => field(p.k)).join("") + `</div>`;
+    /* #571: the groups of Configure → Home profile, each with its heading */
+    html += P.model.GROUPS.map(([g, keys]) => `<fieldset class="pfg"><legend>${E(T.form.grp[g])}</legend>`
+      + `<div class="pfs">` + keys.map(field).join("") + `</div></fieldset>`).join("");
     html += `<div class="pfa"><button type="button" class="btn" data-act="save-profile"${fm.busy ? " disabled" : ""}>${E(fm.busy ? T.form.saving : T.form.save)}</button>`
       + (fm.msg ? `<span role="status" class="${fm.err ? "err" : "ok"}">${E(fm.msg)}</span>` : "") + `</div>`;
     return html + `<div class="muted">${E(T.form.hint)} ${E(T.profile_hint)}</div>`;
@@ -265,14 +269,14 @@
       + (m.published ? `<span class="badge" style="background:${COL.good}">${E(fmt(m.lang)(m.ua, 0))} W/K</span>` : "") + `</div>`;
     if (!m.ok) return head + `<div class="body">${note(T.no_entity, COL.act)}</div>`;
     const tabs = `<div class="tabs" role="tablist">` + m.tabs.map((t) => `<button type="button" role="tab" data-tab="${t}" aria-selected="${t === m.tab}" class="tab${t === m.tab ? " on" : ""}">${E(T.tabs[t])}</button>`).join("") + `</div>`;
-    const body = { overview, battery, heat_loss: heatLoss, degree_days: degreeDays, profile: profileTab }[m.tab](m);
+    const body = { live: P.live.render, overview, battery, heat_loss: heatLoss, degree_days: degreeDays, profile: profileTab }[m.tab](m);
     /* the guide behind every number (docs/BUILDING.md), one anchor per tab */
-    const anchor = { overview: "1-what-you-get", battery: "7-the-thermal-battery-heat-balance-and-turnover-point",
+    const anchor = { live: "7-the-thermal-battery-heat-balance-and-turnover-point", overview: "1-what-you-get", battery: "7-the-thermal-battery-heat-balance-and-turnover-point",
       heat_loss: "4-how-the-heat-loss-ua-is-measured", degree_days: "8-degree-days", profile: "3-setup" }[m.tab];
     const doc = `<div class="doc"><a href="${DOC_URL}#${anchor}" target="_blank" rel="noopener">${E(T.doc)}</a></div>`;
     return head + `<div class="body">${tabs}<div class="panel">${body}</div>${doc}</div>`;
   }
 
-  P.render = { DOC_URL, render, fmt, overview, battery, scene, duration, heatLoss, degreeDays, profileTab, svgChart };
+  P.render = { DOC_URL, CLS_COL, render, fmt, overview, battery, scene, duration, heatLoss, degreeDays, profileTab, svgChart };
   if (window.__dcmBuildingBoot) window.__dcmBuildingBoot();
 })();

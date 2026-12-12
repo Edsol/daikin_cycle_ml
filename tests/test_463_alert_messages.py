@@ -44,6 +44,10 @@ CTX = {
     "hours_since_ok": 410, "today_el_kwh": "15.5", "baseline_el_mean": "6.0",
     "z_max": 6.4, "top_dim": "duration_s", "z_score": 4.9, "baseline_el_sigma": "1.2",
     "multiplier": 1.5, "last_duration_min": 14, "avg_duration_7d_min": 38, "run_h_7d": "61.5",
+    # #574 blueprint alerts
+    "entity": "number.altherma_leaving_water_offset", "old": 1, "new": 2,
+    "automation": "automation.lwt_comfort_trim", "blueprint": "damped_lwt_comfort_trim",
+    "reason": "hunting",
 }
 JARGON = ("z-score", "z_max", "k-means", "kmeans", "sigma", "recompute_", "_threshold", "duration_s")
 
@@ -83,7 +87,7 @@ def test_every_alert_renders_clean(alert_type: str, lang: str) -> None:
     assert text["todo"] in out
     # Full sentence with the values, in the language's number format.
     assert at.fill(text["what"], CTX, lang) in out
-    if lang in ("nl", "fr"):
+    if lang in ("nl", "fr", "it"):
         assert "8,2" in out or "outdoor" not in FIELD.findall(text["what"])
     facts = out.split(DIV)[2:-1]
     fact_lines = [ln for block in facts for ln in block.splitlines() if ln.strip()]
@@ -137,6 +141,8 @@ def test_emoji_off_has_no_emoji_markers() -> None:
         ({}, "nl", "en"),
         ({"notification_language": "auto"}, "fr", "fr"),
         ({"notification_language": "auto"}, "de", "en"),
+        ({"notification_language": "auto"}, "it-IT", "it"),       # #543
+        ({"notification_language": "it"}, "en", "it"),
         ({"notification_language": "en"}, "nl", "en"),
         ({"notification_language": "FR"}, "nl", "fr"),
         ({"notification_language": "xx"}, "nl-BE", "nl"),
@@ -145,6 +151,21 @@ def test_emoji_off_has_no_emoji_markers() -> None:
 )
 def test_language_english_unless_chosen(options, ha, expected) -> None:
     assert at.resolve_language(options, ha) == expected
+
+
+def test_italian_notifications() -> None:
+    """#543: Italian is a notification language with its own texts and the
+    decimal comma; the options offer it."""
+    from custom_components.daikin_cycle_ml.config_flow import _build_language_selector
+    from custom_components.daikin_cycle_ml.engine.status_report import build_cop_low_report, build_stooklijn_report
+    assert "it" in at.LANGS and at.TEXTS["it"].ALERTS["short_run"]["title"] == "Ciclo breve"
+    assert at.localize_number("COP 3.5", "it") == "COP 3,5"
+    out = build_rich_alert("short_run", "warning", CTX, language="it")
+    assert "Ciclo breve" in out and "Nessuna azione richiesta" in out
+    assert "Soglia" in build_cop_low_report(2.1, 30, language="it")
+    assert "Abbassa la mandata di 2 °C" in build_stooklijn_report({"state": "lower_lwt", "step_c": 2}, language="it")
+    opts = _build_language_selector().config["options"]
+    assert {"value": "it", "label": "Italiano"} in opts
 
 
 def test_titles_include_the_two_other_messages() -> None:

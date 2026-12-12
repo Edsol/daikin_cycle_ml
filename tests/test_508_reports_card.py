@@ -69,6 +69,8 @@ async def _reports(tmp: Path) -> dict:
                 "day": day, "outdoor_sum": t_out * 86400, "outdoor_s": 86400.0, "outdoor_min": t_out - 4,
                 "outdoor_max": t_out + 4, "source_fresh_s": 86400.0 if n != 12 else 30000.0,
                 "buh_total_s": 600.0 if n % 9 == 0 else 0.0, "defrost_count": 3 if t_out < 3 else 0,
+                # half of the backup heater during defrosts (the coordinator keeps it apart)
+                "buh_defrost_s": 300.0 if n % 9 == 0 else 0.0,
                 "defrost_duration_s": 900.0 if t_out < 3 else 0.0})
             # two runs a day (hot water every third day) as the coordinator writes them
             for h, mode, mins in ((6, "heating", 150 - n % 40), (14, "heating", 90 + n % 30), (20, "dhw", 35)):
@@ -186,12 +188,12 @@ def test_reports_card_under_node(reports):
     assert out["tags"] == ["daikin-reports-card", "daikin-reports-card-editor"]
     assert out["defined"][-1] == 2 and out["defined"][0] == 0          # defined once every part is loaded
     assert out["picker"][0]["type"] == "daikin-reports-card"
-    assert set(out["i18n"]) == {"en", "nl", "fr"}
+    assert set(out["i18n"]) == {"en", "nl", "fr", "it"}
 
     def keys(d, pre=""):
         return {pre + k for k, v in d.items() for _ in [0]} | {x for k, v in d.items() if isinstance(v, dict)
                                                                  for x in keys(v, pre + k + ".")}
-    assert keys(out["i18n"]["en"]) == keys(out["i18n"]["nl"]) == keys(out["i18n"]["fr"])
+    assert keys(out["i18n"]["en"]) == keys(out["i18n"]["nl"]) == keys(out["i18n"]["fr"]) == keys(out["i18n"]["it"])
 
     month = reports["month"]
     for lang in ("en", "nl", "fr"):
@@ -211,6 +213,8 @@ def test_reports_card_under_node(reports):
         assert "<svg" in c["energy"] and "<svg" in c["temps"] and "<svg" in c["cycling"]
         assert T["by_mode"] in _text(c["energy"]) and T["modes"]["dhw"] in _text(c["energy"])
         assert "short_cycling" in c["events"]
+        # BUH in defrosts on its own line; the graded share leaves it out
+        assert T["m"]["buh_defrost_min"] in _text(c["events"]) and "(" in T["m"]["buh_share_pct"]
         assert T["m"]["el_per_dd"] in _text(c["compare"])
         assert T["verdict"][mdl["overall"]] in _text(c["overview"])
     assert "November" in out["cases"]["en"]["model"]["label"] or re.match(r"[A-Z][a-z]+ \d{4}", out["cases"]["en"]["model"]["label"])
@@ -227,8 +231,9 @@ def test_reports_card_under_node(reports):
     assert "My &lt;b&gt;" in out["cases"]["title"]["overview"] and "&lt;script&gt;" in out["esc"]
     assert out["labels"] == ["Week 5 · 2026", "Novembre 2026", "2026/27", ""]
     assert out["step"] == ["a", "c", None, None]
-    assert out["ui"][0] == {"type": "year", "mode": "dhw", "against": "none", "tab": "events", "key": None}
-    assert out["ui"][1] == {"type": "month", "mode": "all", "against": "previous", "tab": "overview", "key": None}
+    # 1.3.0: the date range adds start / end to the UI state
+    assert out["ui"][0] == {"type": "year", "mode": "dhw", "against": "none", "tab": "events", "key": None, "start": None, "end": None}
+    assert out["ui"][1] == {"type": "month", "mode": "all", "against": "previous", "tab": "overview", "key": None, "start": None, "end": None}
 
 
 def test_partial_period_shows_no_verdict(reports):

@@ -8,49 +8,57 @@
 
   const P = (window.DaikinEfficiencyCardParts = window.DaikinEfficiencyCardParts || {});
   const DOMAIN = "daikin_cycle_ml";
-  const LANGS = ["en", "nl", "fr"];
+  const LANGS = ["en", "nl", "fr", "it"];
+  /* BUH within this long after a defrost belongs to it (integration: DEFROST_BUH_RECOVERY_S) */
+  const DEFROST_BUH_RECOVERY_S = 900;
 
   /* role -> object-id suffixes in en / nl / fr (fallback when the entity
      registry is not available). Checked against translations/*.json by
      tests/test_efficiency_native_card.py. */
   const SUFFIX = {
-    thermal_power_live: ["thermal_power_live", "thermisch_vermogen_live", "puissance_thermique_instantanee"],
-    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac"],
-    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle"],
-    current_cycle: ["current_cycle", "huidige_cyclus", "cycle_en_cours"],
-    heating_curve_advice: ["heating_curve_advice", "stooklijn_advies", "conseil_de_loi_d_eau"],
-    cop_curve_recent: ["cop_curve_recent", "courbe_de_cop_recente"],
-    cop_today: ["cop_today", "cop_vandaag", "cop_chauffage_du_jour"],
-    cop_combined_today: ["cop_combined_today", "cop_gecombineerd_vandaag", "cop_global_du_jour"],
-    cop_mean_day: ["cop_mean_day", "cop_gemiddelde_dag", "cop_moyen_du_jour"],
-    cop_mean_week: ["cop_mean_week", "cop_gemiddelde_week", "cop_moyen_de_la_semaine"],
-    cop_mean_month: ["cop_mean_month", "cop_gemiddelde_maand", "cop_moyen_du_mois"],
-    spf_season: ["spf_season", "spf_seizoen", "rendement_saisonnier_spf_saison"],
-    cop_normalized_a7w35: ["cop_normalized_a7w35", "cop_genormaliseerd_a7w35", "cop_ramene_a_a7_w35"],
-    cop_vs_datasheet_pct: ["cop_vs_datasheet_pct", "cop_par_rapport_a_la_fiche"],
-    cop_degradation_status: ["cop_degradation_status", "cop_degradatiestatus", "baisse_du_cop"],
-    cop_trend_30d: ["cop_trend_30d", "tendance_du_cop_30_j"],
-    runtime_compressor_today: ["runtime_compressor_today", "compressorbedrijfstijd_vandaag", "marche_compresseur_aujourd_hui"],
-    runtime_buh_today: ["runtime_buh_today", "buh_bedrijfstijd_vandaag", "marche_appoint_aujourd_hui"],
-    compressor_starts_today: ["compressor_starts_today", "compressorstarts_vandaag", "demarrages_compresseur_aujourd_hui"],
-    defrost_count_today: ["defrost_count_today", "ontdooiingen_vandaag", "degivrages_aujourd_hui"],
-    defrost_duration_today: ["defrost_duration_today", "ontdooiingsduur_vandaag", "duree_de_degivrage_aujourd_hui"],
-    duty_cycle_today: ["duty_cycle_today", "duty_cycle_vandaag", "taux_de_marche_aujourd_hui"],
-    electrical_energy_total_today: ["electrical_energy_total_today", "elektrische_energie_totaal_vandaag", "electricite_totale_aujourd_hui"],
-    cycles_today: ["cycles_today", "cycli_vandaag", "cycles_aujourd_hui"],
-    compressor_running: ["compressor_running", "compressor_actief", "compresseur_en_marche"],
-    defrost_active: ["defrost_active", "defrost_actief", "degivrage_en_cours"],
-    dhw_active: ["dhw_active", "sww_actief", "eau_chaude_en_cours"],
-    buh_active: ["buh_active", "buh_actief", "appoint_en_marche"],
-    short_cycling_pattern: ["short_cycling_pattern", "kort_cyclisch_patroon", "serie_de_cycles_courts"],
-    high_cycle_rate: ["high_cycle_rate", "hoge_cyclusfrequentie", "frequence_de_cycles_elevee"],
+    thermal_power_live: ["thermal_power_live", "thermisch_vermogen_live", "puissance_thermique_instantanee", "potenza_termica_istantanea"],
+    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac", "specifiche_pdc"],
+    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle", "stato_ciclo"],
+    current_cycle: ["current_cycle", "huidige_cyclus", "cycle_en_cours", "ciclo_attuale"],
+    heating_curve_advice: ["heating_curve_advice", "stooklijn_advies", "conseil_de_loi_d_eau", "consiglio_curva_climatica"],
+    cop_curve_recent: ["cop_curve_recent", "courbe_de_cop_recente", "curva_cop_recente"],
+    cop_today: ["cop_today", "cop_vandaag", "cop_chauffage_du_jour", "cop_oggi"],
+    cop_combined_today: ["cop_combined_today", "cop_gecombineerd_vandaag", "cop_global_du_jour", "cop_combinato_oggi"],
+    cop_mean_day: ["cop_mean_day", "cop_gemiddelde_dag", "cop_moyen_du_jour", "cop_medio_giorno"],
+    cop_mean_week: ["cop_mean_week", "cop_gemiddelde_week", "cop_moyen_de_la_semaine", "cop_medio_settimana"],
+    cop_mean_month: ["cop_mean_month", "cop_gemiddelde_maand", "cop_moyen_du_mois", "cop_medio_mese"],
+    spf_season: ["spf_season", "spf_seizoen", "rendement_saisonnier_spf_saison", "spf_stagione"],
+    cop_normalized_a7w35: ["cop_normalized_a7w35", "cop_genormaliseerd_a7w35", "cop_ramene_a_a7_w35", "cop_normalizzato_a7w35"],
+    cop_vs_datasheet_pct: ["cop_vs_datasheet_pct", "cop_par_rapport_a_la_fiche", "cop_vs_scheda_tecnica_pct"],
+    cop_degradation_status: ["cop_degradation_status", "cop_degradatiestatus", "baisse_du_cop", "stato_degrado_cop"],
+    cop_trend_30d: ["cop_trend_30d", "tendance_du_cop_30_j", "tendenza_cop_30g"],
+    runtime_compressor_today: ["runtime_compressor_today", "compressorbedrijfstijd_vandaag", "marche_compresseur_aujourd_hui", "ore_compressore_oggi"],
+    runtime_buh_today: ["runtime_buh_today", "buh_bedrijfstijd_vandaag", "marche_appoint_aujourd_hui", "ore_buh_oggi"],
+    compressor_starts_today: ["compressor_starts_today", "compressorstarts_vandaag", "demarrages_compresseur_aujourd_hui", "avvii_compressore_oggi"],
+    defrost_count_today: ["defrost_count_today", "ontdooiingen_vandaag", "degivrages_aujourd_hui", "conteggio_sbrinamenti_oggi"],
+    defrost_duration_today: ["defrost_duration_today", "ontdooiingsduur_vandaag", "duree_de_degivrage_aujourd_hui", "durata_sbrinamenti_oggi"],
+    duty_cycle_today: ["duty_cycle_today", "duty_cycle_vandaag", "taux_de_marche_aujourd_hui", "ciclo_di_lavoro_oggi"],
+    electrical_energy_total_today: ["electrical_energy_total_today", "elektrische_energie_totaal_vandaag", "electricite_totale_aujourd_hui", "energia_elettrica_totale_oggi"],
+    cycles_today: ["cycles_today", "cycli_vandaag", "cycles_aujourd_hui", "cicli_oggi"],
+    compressor_running: ["compressor_running", "compressor_actief", "compresseur_en_marche", "compressore_attivo"],
+    defrost_active: ["defrost_active", "defrost_actief", "degivrage_en_cours", "sbrinamento_attivo"],
+    dhw_active: ["dhw_active", "sww_actief", "eau_chaude_en_cours", "acs_attivo"],
+    buh_active: ["buh_active", "buh_actief", "appoint_en_marche", "buh_attivo"],
+    short_cycling_pattern: ["short_cycling_pattern", "kort_cyclisch_patroon", "serie_de_cycles_courts", "schema_cicli_brevi"],
+    high_cycle_rate: ["high_cycle_rate", "hoge_cyclusfrequentie", "frequence_de_cycles_elevee", "frequenza_cicli_alta"],
+    /* #547: today's expected electricity against what was used */
+    heat_forecast: ["heat_forecast", "warmtevraag_prognose", "prevision_de_chauffage", "previsione_riscaldamento"],
+    /* #574: who controls the heat pump (blueprints) */
+    control: ["control", "regeling", "pilotage", "controllo"],
+    /* #596: forecast trim advice (opt-in, shadow mode) */
+    recommended_lwt_trim: ["recommended_lwt_trim", "aanbevolen_lwt_correctie", "correction_lwt_recommandee", "correzione_lwt_consigliata"],
   };
   const BINARY = ["compressor_running", "defrost_active", "dhw_active", "buh_active", "short_cycling_pattern", "high_cycle_rate"];
   const REQUIRED_ROLES = ["thermal_power_live", "hp_specs"];
   /* entities whose history feeds the graphs */
   const HISTORY_ROLES = ["thermal_power_live", "compressor_running", "defrost_active", "dhw_active", "buh_active"];
-  const RANGES = { "30m": 1800, "3h": 10800, "24h": 86400 };
-  const SPANS = Object.assign({ "10m": 600 }, RANGES);
+  const RANGES = { "30m": 1800, "3h": 10800, "6h": 21600, "12h": 43200, "24h": 86400 };
+  const SPANS = Object.assign({ "10m": 600, "1h": 3600 }, RANGES);
 
   const esc = (s) => String(s === undefined || s === null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -127,9 +135,16 @@
 
   /* history/history_during_period (compressed) -> samples + on/off spans.
      ``hist`` = {entity_id: [{s, a?, lu}]}; times in seconds. */
-  function parseHistory(hist, ids) {
+  function parseHistory(hist, ids, roomId) {
     const out = { samples: [], spans: {} };
     if (!hist || typeof hist !== "object") return out;
+    /* #623: the card's own room entity (sensor or thermostat) over time */
+    const rr = roomId && hist[roomId];
+    if (Array.isArray(rr)) {
+      const th = roomId.startsWith("climate.");
+      out.room = rr.filter(Boolean).map((r) => ({ t: num(r.lu !== undefined ? r.lu : r.lc),
+        room: th ? num((r.a || {}).current_temperature) : num(r.s) })).filter((r) => r.t !== null);
+    }
     const tp = ids.thermal_power_live && hist[ids.thermal_power_live];
     if (Array.isArray(tp)) {
       let lastA = {};
@@ -181,16 +196,34 @@
 
   /* time-weighted 10-min mean of a field over the time the compressor
      delivers heat (each value holds until the next sample) */
-  function mean10(buf, now, field) {
-    const w = windowed(buf, now, "10m");
+  function mean10(buf, now, field, span, any, minS) {
+    const w = windowed(buf, now, span || "10m");
     let sum = 0, dur = 0;
     w.samples.forEach((s, i) => {
       const end = i + 1 < w.samples.length ? w.samples[i + 1].t : now;
       const v = s[field];
-      if (!(s.kw > 0) || v === null || !isFinite(v) || end <= s.t) return;
+      if (!(any || s.kw > 0) || v === null || !isFinite(v) || end <= s.t) return;
       sum += v * (end - s.t); dur += end - s.t;
     });
-    return dur > 0 ? sum / dur : null;
+    return dur > 0 && dur >= (minS || 0) ? sum / dur : null;
+  }
+
+  /* #623: how the water moves. ``rise`` = K per 10 min over the last 15 min
+     of delivered heat (least squares, null with fewer than 3 samples or
+     less than 5 min of them); ``stepUp`` = how far the target rose in the
+     last 30 min (a new target needs time to be reached) */
+  function motion(buf, now) {
+    const w = buf.samples.filter((s) => s.t >= now - 900 && s.t <= now && s.kw > 0 && s.lwt !== null && isFinite(s.lwt));
+    let rise = null;
+    if (w.length >= 3 && w[w.length - 1].t - w[0].t >= 300) {
+      const mt = mean(w.map((s) => s.t)), my = mean(w.map((s) => s.lwt));
+      let sxy = 0, sxx = 0;
+      for (const s of w) { sxy += (s.t - mt) * (s.lwt - my); sxx += (s.t - mt) ** 2; }
+      rise = sxx > 0 ? (sxy / sxx) * 600 : null;
+    }
+    const sp = buf.samples.filter((s) => s.t >= now - 1800 && s.t <= now && s.sp !== null && isFinite(s.sp)).map((s) => s.sp);
+    const stepUp = sp.length >= 2 ? sp[sp.length - 1] - Math.min(...sp) : 0;
+    return { rise, stepUp };
   }
 
   /* least squares weighted by n: lwt = a + b * outdoor */
@@ -250,10 +283,29 @@
     let lo = ws[0], hi = ws[ws.length - 1];
     for (const w of ws) { if (w <= lwt) lo = w; if (w >= lwt && hi >= w) hi = w; }
     if (lwt < ws[0]) hi = lo = ws[0];
-    if (lwt > ws[ws.length - 1]) hi = lo = ws[ws.length - 1];
+    const top = ws[ws.length - 1];
+    if (lwt > top) hi = lo = top;
     const c0 = atW(byW[lo], lo), c1 = atW(byW[hi], hi);
-    const v = lo === hi ? c0 : c0 + (c1 - c0) * (lwt - lo) / (hi - lo);
-    return v > 0 ? v : null;
+    let v = lo === hi ? c0 : c0 + (c1 - c0) * (lwt - lo) / (hi - lo);
+    /* #569: above the top LWT carried down with Carnot (as the integration);
+       below the lowest it is held there, never carried up */
+    if (lwt > top) {
+      const k0 = carnot(top, outdoor), k1 = carnot(lwt, outdoor);
+      if (k0 && k1) v *= k1 / k0;
+    }
+    return v > 0 ? v * defrostDip(outdoor, points) : null;
+  }
+
+  /* #569: EN 14511 rates A7 without defrosting, A2 with it. Without a
+     datasheet point between -7 and +7 C the reference drops by 9 % at
+     +2 C, tapering to 0 at -7 and +7 C (median of the Daikin datasheets
+     that publish A2/W35; same rule as the integration's physics.py). */
+  const DEFROST_DIP = 0.09, DIP_PEAK = 2, DIP_LO = -7, DIP_HI = 7;
+  function defrostDip(outdoor, points) {
+    if ((points || []).some((p) => { const a = num(p && p.t_out); return a !== null && a > DIP_LO && a < DIP_HI; })) return 1;
+    if (!(outdoor > DIP_LO && outdoor < DIP_HI)) return 1;
+    const share = outdoor <= DIP_PEAK ? (outdoor - DIP_LO) / (DIP_PEAK - DIP_LO) : (DIP_HI - outdoor) / (DIP_HI - DIP_PEAK);
+    return 1 - DEFROST_DIP * share;
   }
 
   /* Carnot COP of heating at (condensing ~ LWT + 2 K, evaporating ~ outdoor - 6 K) */
@@ -281,10 +333,23 @@
     live.mode = isOn("dhw_active") ? "dhw" : mode;
     live.defrost = isOn("defrost_active");
     live.buh = isOn("buh_active");
+    /* the unit runs the backup heater during a defrost and while it wins the
+       water temperature back: part of the defrost, nothing to act on */
+    const lastDefrost = num(at("defrost_count_today").last_defrost_ts);
+    live.buhDefrost = live.buh && (live.defrost || (lastDefrost !== null && now - lastDefrost <= DEFROST_BUH_RECOVERY_S + 1200));
     live.target = num(adv.huidige_setpoint) !== null ? num(adv.huidige_setpoint) : live.sp;
     live.started = num(at("current_cycle").started_at);
     live.source = (tp && tp.attributes && tp.attributes.calculation_source) || null;
+    /* #613: where the room setpoint comes from (entity / controller / profile) */
+    live.roomSpSrc = (tp && tp.attributes && tp.attributes.room_setpoint_source) || null;
     live.lwt10 = mean10(buf, now, "lwt");
+    /* #623: the room over the last hour (30 min of it at least) */
+    live.room1h = mean10(buf, now, "room", "1h", true, 1800);
+    /* #623: warming up, a raised target, a recent defrost: not a shortfall */
+    const mo = motion(buf, now);
+    live.rise = mo.rise; live.stepUp = mo.stepUp;
+    live.sinceDefrost = lastDefrost !== null && now >= lastDefrost ? now - lastDefrost : null;
+    live.win = P.assess ? P.assess.settledWindow(buf, now) : null;   /* the settled last hour */
     live.cop10 = mean10(buf, now, "cop");
     live.power10 = mean10(buf, now, "power");
     live.kw10 = mean10(buf, now, "kw");
@@ -296,7 +361,11 @@
       const ra = roomE.attributes || {}, th = config.room_entity.startsWith("climate.");
       const rt = th ? num(ra.current_temperature) : num(roomE.state);
       if (rt !== null) live.room = rt;
-      if (th && num(ra.temperature) !== null) live.roomSp = num(ra.temperature);
+      /* #623: the hour of this entity, never the integration's other sensor */
+      const rs = (buf.room || []).slice(), ru = Date.parse(roomE.last_updated || "") / 1000 || now;
+      if (rt !== null && (!rs.length || ru > rs[rs.length - 1].t)) rs.push({ t: ru, room: rt });
+      live.room1h = buf.room ? mean10({ samples: rs, spans: {} }, now, "room", "1h", true, 1800) : null;
+      if (th && num(ra.temperature) !== null) { live.roomSp = num(ra.temperature); live.roomSpSrc = "card"; }
     }
     const ca = (clE && clE.attributes) || {};
     const control = clE ? {
@@ -307,6 +376,8 @@
     const pts = bucketPoints(adv.buckets);
     return {
       ids, ok, lang, now, range, control, roomEntity: !!roomE,
+      ctl: P.control ? P.control.model(hass, st("control")) : null,
+      trim: st("recommended_lwt_trim") || null,
       model: specs.model ? String(specs.model).toUpperCase() : "",
       meta: [specs.family, num(specs.kw) ? num(specs.kw) + " kW" : "", specs.refrigerant]
         .filter((x) => x && String(x) !== "None").join(" · "),
@@ -315,6 +386,8 @@
         outMax: num(specs.outdoor_max_c), nomCop: num(specs.nom_cop), scop35: num(specs.scop_w35),
         scop55: num(specs.scop_w55), buhAbove: num(specs.buh_above_c), defrostBelow: num(specs.defrost_below_c),
         offAbove: num(specs.off_above_c), kw: num(specs.kw), points: Array.isArray(specs.points) ? specs.points : [],
+        /* #623: top compressor speed (model profile, else learned from the runs) */
+        rpsMax: num(specs.rps_max) !== null ? num(specs.rps_max) : num((specs.rps_learned || {}).rps_max),
         minFlow: num(config && config.min_flow),
         /* #466: target ΔT of this installation (card option target_dt, 2-15 K) */
         /* #492: else the ΔT target set in the integration (good dT threshold) */
@@ -342,12 +415,25 @@
         el: num(elA.total_el_kwh), th: num(elA.total_th_kwh),
         modes: ["heating", "dhw", "cooling"].map((k) => ({ k, el: num(elA[k + "_el_kwh"]), th: num(elA[k + "_th_kwh"]) })),
         runtime_s: val("runtime_compressor_today"), buh_s: val("runtime_buh_today"),
+        /* BUH time outside a defrost and its recovery (older integrations: all of it) */
+        buhOut: num(at("runtime_buh_today").outside_defrost_s) !== null ? num(at("runtime_buh_today").outside_defrost_s) : val("runtime_buh_today"),
+        buhDefrost: num(at("runtime_buh_today").defrost_s),
         starts: val("compressor_starts_today"), startsHour: num(at("compressor_starts_today").starts_last_hour),
         defrosts: val("defrost_count_today"), defrost_s: val("defrost_duration_today"),
         duty: val("duty_cycle_today"), dutyBand: at("duty_cycle_today").band || null,
         cycles: val("cycles_today"), shortRuns: num(at("cycles_today").short_runs),
         avgRun: num(at("cycles_today").avg_duration_min),
         shortPattern: isOn("short_cycling_pattern"), highRate: isOn("high_cycle_rate"),
+        /* #547: expected so far / today, the delta and tomorrow */
+        expect: st("heat_forecast") && num(at("heat_forecast").expected_so_far_kwh) !== null ? {
+          day: val("heat_forecast"), soFar: num(at("heat_forecast").expected_so_far_kwh),
+          act: num(at("heat_forecast").actual_so_far_kwh), pct: num(at("heat_forecast").delta_pct),
+          tm: num(at("heat_forecast").tomorrow_el_kwh), tmCop: num(at("heat_forecast").tomorrow_cop),
+          conf: at("heat_forecast").confidence || null,
+        } : null,
+        /* no weather entity, or one that could not be read: the card asks for one */
+        wx: !st("heat_forecast") ? null : !at("heat_forecast").weather_entity ? { k: "none" }
+          : at("heat_forecast").weather_error ? { k: "err", e: String(at("heat_forecast").weather_entity) } : null,
       },
       eff: {
         day: val("cop_mean_day"), week: val("cop_mean_week"), month: val("cop_mean_month"),
@@ -356,6 +442,8 @@
         spf: val("spf_season"), spfYtd: num(at("spf_season").spf_ytd), scop365: num(at("spf_season").scop_365d),
         norm: val("cop_normalized_a7w35"), vsSheet: val("cop_vs_datasheet_pct"),
         band: at("cop_vs_datasheet_pct").band || null,
+        /* #569: the COP divides by ESPAltherma's estimate (no meter) */
+        powerEst: at("cop_vs_datasheet_pct").power_estimated === true,
         degr: (st("cop_degradation_status") && st("cop_degradation_status").state) || null,
         degrWeek: num(at("cop_degradation_status").week_pct),
         trend: val("cop_trend_30d"), trendValid: at("cop_trend_30d").valid === true,
@@ -387,7 +475,7 @@
     data: {
       DOMAIN, LANGS, SUFFIX, BINARY, REQUIRED_ROLES, HISTORY_ROLES, RANGES,
       esc, num, on, mean, pickLang, resolveEntities, sampleOf, parseHistory, toSpans, windowed,
-      mean10, fitCurve, bucketPoints, datasheetCop, carnot, buildModel, appendLive,
+      mean10, motion, fitCurve, bucketPoints, datasheetCop, defrostDip, carnot, buildModel, appendLive,
     },
   });
   if (window.__dcmEffBoot) window.__dcmEffBoot();

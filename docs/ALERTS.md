@@ -22,7 +22,7 @@ it. Settings are under **Configure → Notifications**.
   it*, ⛔ *action needed*. Only *action needed* passes quiet hours; today
   that is `source_stale`.
 - Every message says what was seen, what it means for the heat pump and,
-  when **action advice** is on, what to do. English, Dutch or French
+  when **action advice** is on, what to do. English, Dutch, French or Italian
   (Configure → Notifications → Content; *auto* follows Home Assistant).
 - Hybrid installs: a boiler-only period never raises a heat-pump cycling
   alert.
@@ -40,6 +40,8 @@ it. Settings are under **Configure → Notifications**.
 | `short_cycling_pattern` | ⚠️ | short_cycle | 60 min | `short_cycling_min_cycles` (3) short runs within `short_cycling_window_min` (60) |
 | `high_cycle_rate` | ⚠️ | short_cycle | 60 min | Starts in the last hour above 1.5 × `pendulum_cycles_per_hour` |
 | `setpoint_osc` | ℹ️ | setpoint | 30 min | The water setpoint keeps reversing (6 changes in 30 min with reversals) |
+| `blueprint_manual_change` | ⚠️ | setpoint | 6 h | A person changed an entity an official blueprint writes (last 30 min) ([blueprints](BLUEPRINTS.md#who-controls-the-heat-pump)) |
+| `blueprint_hunting` | ⚠️ | setpoint | 24 h | A blueprint reverses itself: offset 3 times in 48 h, or 8 stops / starts in 24 h |
 | `ml_anomaly` | ℹ️ | ml | 60 min | A cycle unlike the usual ones at that outdoor temperature ([ML §3](ML.md#3-behaviour-baseline-and-ml_anomaly)) |
 | `energy_daily_anomaly` | ⚠️ | ml | 24 h | Yesterday's electricity 2 σ and 2 kWh above the baseline (after 7 days) |
 | `kmeans_retrain_stale` | ℹ️ | ml | 24 h | The clusters were not retrained for 14 days |
@@ -48,7 +50,7 @@ it. Settings are under **Configure → Notifications**.
 | `cop_vs_datasheet_low` | ℹ️ | cop_stooklijn | 24 h | A steady hour of heating more than 10 % below the datasheet |
 | `stooklijn_advies` | | cop_stooklijn | 7 days | Heating-curve advice with confidence 0.7 or more |
 | `defrost_excessive` | ⚠️ | component_health | 24 h | More defrosts in 7 days than the weather allows (below) |
-| `buh_excessive` | ⚠️ | component_health | 24 h | Backup heater more than 15 % of the compressor time over 7 days |
+| `buh_excessive` | ⚠️ | component_health | 24 h | Backup heater outside defrosts more than 15 % of the compressor time over 7 days |
 | `db_retention_warning` | ⚠️ | component_health | 24 h | More than 100 rows older than the retention period (cleanup not running) |
 | `source_stale` | ⛔ | data_quality | 60 min | No update from ESPAltherma for 60 s |
 | `missing_attributes` | ⚠️ | data_quality | 24 h | Required values missing from the source |
@@ -64,6 +66,11 @@ weather), the room thermostat hysteresis and the minimum run time. A
 single short pause is usually a hot-water switch or a defrost: the heat
 pump keeps its own minimum pause. Segments of one run (a heating ↔
 hot-water switch, the 48 h cap) never count as short runs or pauses.
+A pause is judged when the run after it starts: a pause more than an
+hour ago (a long run followed it) is not alerted, a transient pump pulse
+before it is not a short run, and the message gives the measured pause.
+One pause or one short run is alerted once, not again after the
+aggregation window ([#605](https://github.com/elRadix/daikin_cycle_ml/issues/605)).
 
 **`ml_anomaly`.** The message names the value that stood out
 (`top_dim_name`). One alert after a settings change is expected; repeated
@@ -75,6 +82,16 @@ with the Carnot ratio). It is judged on the mean of a steady hour:
 heating for 15 minutes or more, no defrost, no backup heater, at least 20
 ticks. Models with only an A7/W35 point use the Carnot estimate from that
 point. Basic profile and Custom without points have no reference.
+
+Since #569 the reference is never carried below the lowest published
+water temperature (a unit at W26 is compared with W35), and without an A2
+point it includes the defrost dip: 9 % lower at +2 °C, tapering to 0 at
+-7 and +7 °C (the median gap of the Daikin datasheets that publish A2).
+The alert does not fire on a COP it cannot judge: without a power meter
+(the electricity is ESPAltherma's estimate, current x 230 V x power
+factor 1 + 100 W, often 10-40 % above the real draw at low load) or below
+30 % of the rated output. The sensor still shows the value, with `band`
+`power_estimated` or `low_output`.
 
 **`cop_degradation`.** Compares this week with last week at matching
 outdoor temperatures, without backup-heater and defrost time. Keep the
@@ -103,9 +120,11 @@ defrosts. Each start of *Defrost Operation* counts once. The option
 Diagnostics show the limit under `defrost.limit_7d`.
 
 **`buh_excessive`.** Backup-heater minutes divided by compressor minutes
-over 7 days. The backup heater is meant for cold starts and defrost
-recovery; a high share points at an undersized heat pump, very cold
-weather below its range, or long defrosts.
+over 7 days. Minutes during a defrost and the 15 minutes after it (the
+unit protects and reheats the water) are left out: they belong to the
+defrost, which has its own alert (`defrost_excessive`). A high share of
+the rest points at an undersized heat pump, very cold weather below its
+range, or a backup heater that switches on too early.
 
 **`source_stale`.** Without data nothing else works, so this alert passes
 quiet hours. Check the ESP board, Wi-Fi and MQTT; a short reboot clears

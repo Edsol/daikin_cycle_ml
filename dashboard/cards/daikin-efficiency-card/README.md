@@ -5,7 +5,8 @@ A native card of **Daikin Cycle ML**:
 [LWT fine-tuning](../lwt-fine-tuning/README.md),
 [COP & energy](../cop-energy/README.md) and
 [heating curve](../heating-curve/README.md) YAML cards into one card with
-a live hero and five tabs. **Every graph and every tab tells you whether
+a live hero and six tabs (the sixth, **Control**, shows who controls the heat
+pump and how the [blueprints](../../../docs/BLUEPRINTS.md) are doing). **Every graph and every tab tells you whether
 the current state is good, worth watching or needs action**, judged
 within the datasheet limits of your model. The integration serves the
 card itself: nothing to install, no YAML to paste.
@@ -14,9 +15,13 @@ card itself: nothing to install, no YAML to paste.
 
 [CHANGELOG](CHANGELOG.md) · [All cards](../../README.md)
 
-| Live | Today | Efficiency | Curve | Advice | Dark |
-|---|---|---|---|---|---|
-| [![Live](preview.png)](screenshot-live.png) | [![Today](thumb-today.png)](screenshot-today.png) | [![Efficiency](thumb-eff.png)](screenshot-eff.png) | [![Curve](thumb-curve.png)](screenshot-curve.png) | [![Advice](thumb-advice.png)](screenshot-advice.png) | [![Dark](thumb-dark-live.png)](screenshot-dark-live.png) |
+| English | Italiano |
+|---|---|
+| ![Tab tour](tabs.gif) | ![Giro delle schede](tabs-it.gif) |
+
+| Live | Today | Efficiency | Curve | Advice | Control | Dark |
+|---|---|---|---|---|---|---|
+| [![Live](preview.png)](screenshot-live.png) | [![Today](thumb-today.png)](screenshot-today.png) | [![Efficiency](thumb-eff.png)](screenshot-eff.png) | [![Curve](thumb-curve.png)](screenshot-curve.png) | [![Advice](thumb-advice.png)](screenshot-advice.png) | [![Control](thumb-control.png)](screenshot-control.png) | [![Dark](thumb-dark-live.png)](screenshot-dark-live.png) |
 
 Full tabs:
 
@@ -25,13 +30,14 @@ Full tabs:
 ![Efficiency tab](screenshot-eff.png)
 ![Curve tab](screenshot-curve.png)
 ![Advice tab](screenshot-advice.png)
+![Control tab](screenshot-control.png)
 
 ---
 
 ## Requirements
 
 - **daikin_cycle_ml** with this card (next release after v1.26.1).
-- No HACS frontend cards (no button-card, card-mod, apexcharts).
+- No frontend cards from the Marketplace (no button-card, card-mod, apexcharts).
 - The recorder (on by default) for the graph history. Without it the
   graphs start empty and fill while the page is open.
 
@@ -39,7 +45,7 @@ Full tabs:
 
 ## Installation
 
-1. Update Daikin Cycle ML (HACS) and restart Home Assistant.
+1. Update Daikin Cycle ML (Settings → Marketplace) and restart Home Assistant.
 2. Refresh the browser once (`Ctrl`+`Shift`+`R`; in the app: pull down).
 3. **Edit dashboard → + Add card**, search **Daikin Cycle ML · Efficiency**.
 4. Pick the options in the visual editor (all optional) and **Save**.
@@ -60,10 +66,10 @@ arrives.
 |---|---|---|---|
 | `device_id` | first found | a Daikin Cycle ML device | Which heat pump, when you have more than one |
 | `title` | Efficiency | text | Header title (the model is added) |
-| `default_tab` | `live` | `live`, `today`, `eff`, `curve`, `advice` | Tab shown first |
-| `range` | `3h` | `30m`, `3h`, `24h` | Time range of the Live graphs (switch in the card too) |
+| `default_tab` | `live` | `live`, `today`, `eff`, `curve`, `advice`, `control` | Tab shown first |
+| `range` | `3h` | `30m`, `3h`, `6h`, `12h`, `24h` | Time range of the Live graphs (switch in the card too) |
 | `tabs` | all | list of tabs | Tabs to show, in this order |
-| `language` | auto | `en`, `nl`, `fr` | Card language; auto = Home Assistant language, then the integration language |
+| `language` | auto | `en`, `nl`, `fr`, `it` | Card language; auto = Home Assistant language, then the integration language |
 | `show_help` | `true` | `true`, `false` | Help section at the bottom of each tab |
 | `min_flow` | none | l/min | Minimum water flow of your unit, from its installation manual. Shown as a line in the flow graph; a flow below it is flagged |
 | `target_dt` | the integration's **Good dT threshold**, else 5 | K | Target ΔT of your installation (leaving minus return water), as your installer set it; 2 to 15. The flow graph's target line and the verdicts use it: below 60 % of it is "much water for little heat", above it + 3 K "too little flow" |
@@ -78,7 +84,7 @@ Example with both:
 
 ### Language and theme
 
-English, Dutch and French; numbers follow the language (`5,3`). Colours
+English, Dutch, French and Italian; numbers follow the language (`5,3`). Colours
 come from the Home Assistant theme, dark included:
 
 | Dark · Live | Dark · Curve | Dutch | French |
@@ -89,17 +95,28 @@ come from the Home Assistant theme, dark included:
 
 ## Tabs
 
+**Layout** (1.13.0, [#617](https://github.com/elRadix/daikin_cycle_ml/issues/617)): each tab starts with its status and graphs; the
+details sit in rows that open and close, each with a one-line summary and
+a coloured dot. Rows that need attention open by themselves; what you open
+or close is remembered in this browser. Help starts closed.
+
+**Time frames** (1.14.0, [#623](https://github.com/elRadix/daikin_cycle_ml/issues/623)): the water against its target is judged on
+the last hour of settled heating (30 minutes at least), the room on its
+mean over the last hour. Until then the card says *Collecting*. Every
+situation and its advice: [advice catalogue](../../../docs/ADVICE.md).
+
 **Hero** (always on top): running state and mode, COP as a 10-minute
 mean, electrical power → heat output, and the overall status (the worst
 verdict of the live graphs and today).
 
 | Tab | Content |
 |---|---|
-| **Live** | Setpoint tracker (target, 10-min water mean, difference, compressor speed); graphs with a 30 min / 3 h / 24 h switch: **water temperatures** (leaving, return, target with ±1 K band; defrost, hot water and backup-heater bands), **compressor** (rps, power, start ▲ / stop ▲ markers), **flow and ΔT** (design 5 K, your minimum flow), **comfort · 24 h** (room, room setpoint, outdoor); advanced: refrigerant liquid (R3T) − leaving water |
-| **Today** | COP, electricity, heat, run time, starts, cycles, defrosts, backup heater, duty cycle; per mode; COP per hour (24 h) |
+| **Live** | Setpoint tracker (target, 10-min water mean, difference, compressor speed); graphs with a 30 min / 3 h / 6 h / 12 h / 24 h switch, each with a table of **now / min / avg / max** per line over that range (the mean is time-weighted): **water temperatures** (leaving, return, target with ±1 K band; defrost, hot water and backup-heater bands), **compressor** (rps, power, start ▲ / stop ▲ markers), **flow and ΔT** (design 5 K, your minimum flow), **comfort · 24 h** (room, room setpoint, outdoor); advanced: refrigerant liquid (R3T) − leaving water |
+| **Today** | COP, electricity, heat, run time, starts, cycles, defrosts, backup heater, duty cycle; **expected so far** against the electricity used, **expected today** (with the forecast's confidence) and **tomorrow** with its COP (Heat forecast sensor). Without a weather forecast the tab asks for one (free: [Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local)); per mode; COP per hour (24 h) |
 | **Efficiency** | COP over 24 h / week / month against the nominal COP; per mode; COP at A7/W35 against the datasheet; season SPF against the datasheet SCOP at 35 °C and 55 °C; COP drop at the same weather and the 30-day trend |
 | **Curve** | The heating curve: best measured water temperature per outdoor band (colour = COP: dark green ≥ 5, light green 3.5–5, amber below 3.5, grey without COP), the fitted curve, the last 48 h (rings, one per hour of heating, newest darkest), now. The live dot's pop-up is open in the chart (water, heat, COP and how far it is from the fitted curve); tap any dot, rings included, for its own pop-up next to it, ✕ closes; defrost zone, backup-heater, maximum and minimum lines; **heating-curve advice** (curve shape, bands away from the curve, which end to move now, in the direction of the main advice); 24 h backup-heater and defrost strip; Carnot efficiency, heat balance, defrost today; specifications of your model; tiles |
-| **Advice** | **Main advice**: one diagnosis with its cause, the one action and the checks behind it (*Because*, each with a link to its tab), then *Also* for the rest; then the heating-curve advice in plain words, target now → advised, expected COP gain, confidence; **Change the heating curve** with your `climate_entity` (− / +, apply the advice); comfort guard, tracker, when the advice changes and how to change the curve. The advice never contradicts the comfort check: no warmer curve for a room that is warm enough, no cooler curve for a room that is cold |
+| **Advice** | **Main advice**: one diagnosis with its cause, the one action and the checks behind it (*Because*, each with a link to its tab), then *Also* for the rest; then the heating-curve advice in plain words, target now → advised, expected COP gain, confidence; **Change the heating curve** with your `climate_entity` (− / +, apply the advice); comfort guard, tracker, when the advice changes and how to change the curve. The advice never contradicts the comfort check: no warmer curve for a room that is warm enough, no cooler curve for a room that is cold. The comfort guard compares the room with the room setpoint: the integration's *Room setpoint* option (Configure → Device → Sensors), else the Daikin RT setpoint, else the home profile's indoor temperature; without one the tab says where to set it ([#613](https://github.com/elRadix/daikin_cycle_ml/issues/613)) |
+| **Control** | Who controls the heat pump (**you**, **blueprints**, **another app or automation** or **blueprints + changes by hand**) and the overall verdict of the blueprints. Every automation that uses a Daikin Cycle ML blueprint, with its verdict (*Good*, *Stabilizing*, *Watch*, *Act*, *Paused*, *Off*) and why (for example *The offset went up and down 3 times in 48 h: raise the cooldown*), its last change, and a switch: **Turn on** / **Turn off**, and **Give it control** for one that is paused because another blueprint steers the same thing. Turning one on that would fight others first asks, then turns those off. **Active now** comes first: only the blueprints that steer something, each with **Change its settings** (opens its automation in Home Assistant; YAML automations say where to change them) and its **Manual**. Then the forecast trim advice in one big number with a bar per reason. Below, as rows that open and close: the **Log** of the last 10 changes, newest first (what a blueprint did, or a change by hand or from outside, orange when a blueprint controls that setting), **All blueprints**, and the settings that suit your house (cooldown, deadband, offset and water range, hysteresis, minimum on / off time, frost guard, turnover). The tab's dot turns orange or red with the blueprints' verdict. While a blueprint steers the water temperature, the Advice tab says so instead of offering − / +, and a warm or cool room in the main advice reads *Room warm: <blueprint> corrects it* (no curve change by hand until the trim sits at its limit for a day). **Add a blueprint** sits at the bottom, just above Help ([#611](https://github.com/elRadix/daikin_cycle_ml/issues/611)): every official blueprint with what it does, what it needs and an **Add to Home Assistant** button (the import link), then the steps to create an automation from it; new users see all five first (*Start here*: comfort trim), others the ones they do not use yet. **Forecast trim advice** (opt-in, **Turn on (advice only)**, [#596](https://github.com/elRadix/daikin_cycle_ml/issues/596)): the water offset that suits the coming hours (weather forecast, sun, measured heat loss) with what drives it and its confidence, and how many comfort-trim steps went its way over 7 days (shadow mode); **Let the trim follow it** makes the comfort trim blueprint (1.2.0) step towards it, **Advice only** goes back. **House settings** (1.15.0, [#625](https://github.com/elRadix/daikin_cycle_ml/issues/625)): each blueprint row says 🏠 *Uses the house settings* (and how many steps wider after it hunted) or *Own settings: N differ*, with **Sync house settings** (confirm the listed changes; an administrator). **Blueprint updates** compares the installed official blueprints with this release and offers **Update to X.Y.Z** (imports the release file, checks its version, saves it; the automations keep their settings). **Unit check** (1.16.0, [#629](https://github.com/elRadix/daikin_cycle_ml/issues/629)): on room thermostat control or a fixed water temperature (read from Onecta or the P1/P2 bridge) a warning says the comfort trim cannot work and what to change at the unit, and **Add a blueprint** recommends Room start/stop |
 
 ---
 
@@ -134,7 +151,7 @@ up a warmer curve is not advised at all.
 | Compressor | Running without frequent starts | 3 starts in the last hour: watch; 4 or more, or the short-cycling sensors: act |
 | Flow | Flow fits the heat (ΔT between 60 % of your `target_dt` and target + 3 K; 3–8 K at the default 5 K) | No flow while running, or below your `min_flow`: act |
 | Comfort | Room within ±0.5 K of its setpoint | 0.5–1 K below: watch; 1 K or more below: act; more than 1 K above: watch (the curve can go down) |
-| COP | At least 90 % of the datasheet at the current outdoor and water temperature | 75–90 %: watch; below 75 %: act; above 140 %: check the meter |
+| COP | At least 90 % of the datasheet at the current outdoor and water temperature | 75–90 %: watch; below 75 %: act; above 140 %: check the meter. Not judged (info) without a power meter (ESPAltherma's estimate) or below 30 % of the rated output (#569) |
 | Refrigerant (advanced) | Liquid up to 6 K above the leaving water | More: watch (low flow or air) |
 | Today | COP at least 90 % of the datasheet at today's mean | Defrost above 10 % of the run time: watch, above 20 %: act; any backup-heater minutes: watch; runs averaging under 30 min: watch |
 | Efficiency | On spec at A7/W35; SPF at least 90 % of SCOP 35 °C | Below spec by up to 20 %: watch, more: act; SPF between SCOP 55 °C and 35 °C: watch, below: act; COP drop warning / critical |
@@ -166,14 +183,33 @@ ESPAltherma (v1 monolithic or v2 entities, any names).
 
 ---
 
-## Diagnostics for a bug report
+## Setup tab
 
-At the bottom of the card, **Download** saves the diagnostics file and
-**Copy** puts it on the clipboard, ready to paste into a
-[GitHub issue](https://github.com/elRadix/daikin_cycle_ml/issues/new/choose).
-It is Home Assistant's diagnostics file for the heat pump this card shows,
-without the list of every other custom integration Home Assistant adds to
-its own download. An administrator account is needed.
+**⚙ Setup** under the card (next to the card version) opens the card's
+Setup tab; **← Back to the card** closes it. The button shows how many
+inputs need a look (for example *2 to check*). Next to it, once an
+automation uses a Daikin Cycle ML blueprint, a badge says who controls the
+heat pump (🤖 *Controlled by 2 blueprint(s)*, ✋ *Manual control*, orange
+when a blueprint needs a look or a controlled setting was changed by hand).
+On this card it opens the Control tab; the other native cards show the same
+badge and open the Control sensor. The tab has:
+
+- **Versions**: this card, the integration and the heat pump model.
+- **Data the card uses**: source, water temperatures, flow, outdoor temperature, power meter, backup-heater meter, room temperature, weather forecast, model; each OK, optional, to check or
+  missing, with what to do when it is not OK (for example *No room sensor:
+  comfort and heat loss need one*).
+- **Rules and numbers**: the thresholds the card judges by and what it has
+  learned or stored so far.
+- **Settings**: good ΔT, comfort band (minimum and maximum), room temperature sensor, power, backup-heater power and COP sensors. Same labels, help and ranges as
+  Settings → Devices & services → Daikin Cycle ML → Configure. An
+  administrator can change them here; *Save* reloads the integration. An
+  emptied field goes back to the default.
+- **Documentation**: this guide and the related docs.
+- **Help and bug reports**: *Report an issue* opens a GitHub bug report with
+  the card, the versions and the model filled in; **Download** saves the
+  diagnostics file as `daikin_cycle_ml_diagnostics_<date>_<time>.json` and **Copy** puts it on the clipboard (Home Assistant's
+  diagnostics file for this heat pump, without the list of every other
+  custom integration). An administrator account is needed.
 
 ## Troubleshooting
 
@@ -186,4 +222,5 @@ its own download. An administrator account is needed.
 | "Raise the curve" while the room is comfortable | Fixed in 1.3.0 (#491): the advice now uses the room setpoint; set `room_entity` when the controller has no room sensor |
 | Advanced: liquid − leaving water below 0 | Normal: the liquid leaves the heat exchanger next to the colder return water. The axis follows the values (1.3.0) |
 | COP far above the datasheet | Check the power meter (a missing phase, kW read as W) |
+| COP below the datasheet, "not judged" | No power meter: the electricity is ESPAltherma's estimate (current × 230 V × power factor 1 + 100 W), often 10–40 % above the real draw. Set a power meter (Configure → Device → Sensors), or ESPAltherma's power factor (Stats). Around 0–6 °C the reference already includes the defrost dip |
 | Curve tab says "learning" | The curve needs steady heating in at least two outdoor bands 4 K apart |

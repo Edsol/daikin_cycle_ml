@@ -20,7 +20,7 @@
  *   device_id:   pick the heat pump when there are several
  *   title:       header title
  *   default_tab: live | today | eff | curve | advice
- *   range:       30m | 3h | 24h (Live graphs)
+ *   range:       30m | 3h | 6h | 12h | 24h (Live graphs)
  *   tabs:        list of tabs to show (default: all)
  *   language:    '' (auto) | en | nl | fr
  *   show_help:   true | false
@@ -66,41 +66,53 @@
    * Diagnostics for a bug report straight from the card: the same file as
    * Home Assistant's "Download diagnostics", without the list of every other
    * custom integration Home Assistant adds (custom_components,
-   * integration_manifest, setup_times). Download, or copy to paste. */
+   * integration_manifest, setup_times). Download, or copy to paste.
+   * #572: named daikin_cycle_ml_diagnostics_<date>_<time>.json; the Android
+   * app names a blob: download after its random id, so there the file goes
+   * through the app's own handleBlob message, which keeps the name. */
   const DCM_DIAG_T = {
-    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…",
-      saved: "Saved: daikin_cycle_ml_diagnostics.json", copied: "Copied: paste it into your issue",
+    en: { label: "Diagnostics for a bug report", save: "Download", copy: "Copy", busy: "Collecting…", saved: "Saved: {name}", copied: "Copied: paste it into your issue",
       no_entry: "No Daikin Cycle ML entry found for this card.", failed: "Not available: {msg}" },
-    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…",
-      saved: "Opgeslagen: daikin_cycle_ml_diagnostics.json", copied: "Gekopieerd: plak het in je issue",
+    nl: { label: "Diagnose voor een foutmelding", save: "Downloaden", copy: "Kopiëren", busy: "Verzamelen…", saved: "Opgeslagen: {name}", copied: "Gekopieerd: plak het in je issue",
       no_entry: "Geen Daikin Cycle ML-installatie gevonden voor deze kaart.", failed: "Niet beschikbaar: {msg}" },
-    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…",
-      saved: "Enregistré : daikin_cycle_ml_diagnostics.json", copied: "Copié : collez-le dans votre issue",
+    fr: { label: "Diagnostic pour un rapport de bug", save: "Télécharger", copy: "Copier", busy: "Collecte…", saved: "Enregistré : {name}", copied: "Copié : collez-le dans votre issue",
       no_entry: "Aucune installation Daikin Cycle ML trouvée pour cette carte.", failed: "Indisponible : {msg}" },
+    it: { label: "Diagnostica per una segnalazione di bug", save: "Scarica", copy: "Copia", busy: "Raccolta…", saved: "Salvato: {name}", copied: "Copiato: incollalo nella tua issue",
+      no_entry: "Nessuna installazione di Daikin Cycle ML trovata per questa scheda.", failed: "Non disponibile: {msg}" },
   };
   const DCM_DIAG_DROP = ["custom_components", "integration_manifest", "setup_times"];
   function dcmDiagEntry(hass, ids) {
     for (const id of Object.values(ids || {})) {
       const e = id && hass && hass.entities && hass.entities[id];
       const d = e && e.device_id && hass.devices && hass.devices[e.device_id];
+      if (d && typeof d.config_entry_id === "string" && d.config_entry_id) return d.config_entry_id;   /* HA 2026.8+ (config_entries removed in 2027.8) */
       if (d && Array.isArray(d.config_entries) && d.config_entries.length) return d.config_entries[0];
     }
     return null;
   }
-  function dcmDiagText(raw) {
-    const out = Object.assign({}, raw);
-    for (const k of DCM_DIAG_DROP) delete out[k];
-    return JSON.stringify(out, null, 2);
+  const dcmDiagText = (raw) => JSON.stringify(Object.fromEntries(Object.entries(raw).filter(([k]) => !DCM_DIAG_DROP.includes(k))), null, 2);
+  const dcmDiagName = (ms, d = new Date(ms), p = (n) => String(n).padStart(2, "0")) =>
+    `daikin_cycle_ml_diagnostics_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.json`;
+  function dcmDiagAndroid(text, name) {
+    const v2 = window.externalAppV2, v1 = window.externalApp;
+    if (!(v2 && v2.postMessage) && !(v1 && v1.externalBus)) return false;
+    const bytes = new TextEncoder().encode(text); let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const payload = { type: "handleBlob", data: "data:application/json;base64," + btoa(bin), filename: name };
+    if (v2 && v2.postMessage) v2.postMessage(JSON.stringify({ type: "externalBus", payload })); else v1.externalBus(JSON.stringify(payload));
+    return true;
   }
   async function dcmDiagRun(hass, entryId, how) {
     const text = dcmDiagText(await hass.callApi("GET", "diagnostics/config_entry/" + entryId));
-    if (how === "copy") { await navigator.clipboard.writeText(text); return "copied"; }
+    if (how === "copy") { await navigator.clipboard.writeText(text); return { key: "copied" }; }
+    const name = dcmDiagName(Date.now());
+    if (dcmDiagAndroid(text, name)) return { key: "saved", name };
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "daikin_cycle_ml_diagnostics.json";
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return "saved";
+    return { key: "saved", name };
   }
   function dcmDiagHtml(t, msg) {
     const b = "font:inherit;font-size:12px;min-height:32px;padding:4px 12px;border-radius:8px;cursor:pointer;"
@@ -125,7 +137,8 @@
       if (!entry) { msg = t.no_entry; draw(); return; }
       msg = t.busy; draw();
       try {
-        msg = t[await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"))];
+        const done = await dcmDiagRun(card._hass, entry, btn.getAttribute("data-diag"));
+        msg = t[done.key].replace("{name}", done.name || "");
       } catch (err) {
         msg = t.failed.replace("{msg}", (err && (err.message || (err.body && err.body.message))) || String(err));
       }
@@ -135,10 +148,10 @@
   }
   /* DCM-DIAG:END */
 
-  const CARD_VERSION = "1.5.0";
+  const CARD_VERSION = "1.16.0";
   const TAG = "daikin-efficiency-card";
   const EDITOR_TAG = "daikin-efficiency-card-editor";
-  const PARTS = ["data", "assess", "charts", "verdicts", "i18n", "render", "diagnose"];
+  const PARTS = ["data", "assess", "charts", "verdicts", "i18n", "render", "diagnose", "control", "ctltext", "ui", "dyntext", "bpsync"];
   const P = (window.DaikinEfficiencyCardParts = window.DaikinEfficiencyCardParts || {});
 
   const STYLE = `
@@ -174,12 +187,9 @@
     .go { border: 0; background: none; padding: 2px 0; margin-left: 4px; color: var(--dcm-accent, #0097E0); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
     .chip.good { background: #43A047; } .chip.watch { background: #FB8C00; } .chip.bad { background: #E53935; } .chip.info { background: #1E88E5; }
     .note-s { grid-column: 1 / -1; font-size: .72em; color: var(--secondary-text-color); }
-    .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px 4px; padding: 6px 8px 0; border-bottom: 1px solid var(--divider-color); }
-    .tabs.n4 { grid-template-columns: repeat(4, 1fr); } .tabs.n3 { grid-template-columns: repeat(3, 1fr); }
-    .tabs.n2 { grid-template-columns: repeat(2, 1fr); } .tabs.n1 { grid-template-columns: 1fr; }
-    @container (max-width: 380px) { .tabs, .tabs.n4 { grid-template-columns: repeat(3, 1fr); } }
-    .tab { min-width: 0; overflow-wrap: break-word; hyphens: auto; line-height: 1.15; border: 0; background: none; padding: 8px 4px; cursor: pointer; font: inherit;
-      font-size: .84em; font-weight: 700; color: var(--secondary-text-color); border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; min-height: 40px; }
+    .tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 6px 8px 0; border-bottom: 1px solid var(--divider-color); } .tabs::-webkit-scrollbar { display: none; }
+    .tab { flex: 1 0 auto; white-space: nowrap; line-height: 1.15; border: 0; background: none; padding: 8px 4px; cursor: pointer; font: inherit;
+      font-size: .84em; font-weight: 700; color: var(--secondary-text-color); border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; min-height: 40px; padding-inline: 10px; }
     .tab.on { color: var(--primary-text-color); border-bottom-color: var(--dcm-accent, #0097E0); background: var(--secondary-background-color); }
     .tab:focus-visible, .win:focus-visible, .more:focus-visible, .hh:focus-visible { outline: 2px solid var(--dcm-accent, #0097E0); }
     .body { padding: 10px 14px 14px; color: var(--primary-text-color); }
@@ -261,6 +271,7 @@
 
   function define() {
     if (!PARTS.every((k) => P[k]) || customElements.get(TAG)) return;
+    P.dyntext.merge();   /* #623: tracker texts into the verdict table */
     const D = P.data;
 
     class DaikinEfficiencyCard extends HTMLElement {
@@ -275,7 +286,7 @@
         }
         if (config.range && !D.RANGES[config.range]) throw new Error("range must be one of: " + Object.keys(D.RANGES).join(", "));
         this._config = Object.assign({}, config);
-        this._ui = { tab: config.default_tab || "live", range: config.range || "3h", adv: false, help: true, bucket: "now", historyFailed: false };
+        this._ui = { tab: config.default_tab || "live", range: config.range || "3h", adv: false, help: false, bucket: "now", historyFailed: false, open: P.ui.loadOpen() };
         this._buf = this._buf || { samples: [], spans: {} };
         this._sig = null;
         this._draw();
@@ -291,7 +302,6 @@
       get hass() { return this._hass; }
 
       getCardSize() { return 12; }
-
       getGridOptions() { return { columns: 12, min_columns: 6, rows: "auto" }; }
 
       connectedCallback() {
@@ -317,7 +327,8 @@
         this._histAsked = true;
         const hass = this._hass;
         this._ids = D.resolveEntities(hass, this._config);
-        const ids = D.HISTORY_ROLES.map((r) => this._ids[r]).filter(Boolean);
+        const room = typeof this._config.room_entity === "string" ? this._config.room_entity : null;
+        const ids = D.HISTORY_ROLES.map((r) => this._ids[r]).concat(room ? [room] : []).filter(Boolean);
         if (!ids.length || typeof hass.callWS !== "function") { this._ui.historyFailed = true; return; }
         const now = Date.now();
         try {
@@ -326,7 +337,7 @@
             start_time: new Date(now - 86400000).toISOString(), end_time: new Date(now).toISOString(),
             minimal_response: false, no_attributes: false, significant_changes_only: false,
           });
-          const parsed = D.parseHistory(res, this._ids);
+          const parsed = D.parseHistory(res, this._ids, room);
           const live = this._buf.samples.filter((s) => !parsed.samples.length || s.t > parsed.samples[parsed.samples.length - 1].t);
           parsed.samples = parsed.samples.concat(live);
           this._buf = parsed;
@@ -355,22 +366,31 @@
         this._sig = sig;
         if (!this.shadowRoot) {
           this.attachShadow({ mode: "open" });
-          this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div id="root"></div></ha-card>`;
+          this.shadowRoot.innerHTML = `<style>${STYLE}${P.control.STYLE}${P.bpsync.STYLE}${P.ui.STYLE}</style><ha-card><div id="root"></div></ha-card>`;
           const diagBox = document.createElement("div");
           this.shadowRoot.querySelector("ha-card").appendChild(diagBox);
           this._diagDraw = dcmDiag(this, diagBox, () => this._diagInfo || { lang: "en", ids: {} });
+          this._diagBox = diagBox;
+          /* #588: the Setup tab (dcm-setup.js) mounts on the next redraw once loaded */
+          if (window.addEventListener) window.addEventListener("dcm-setup-ready", () => { this._sig = null; this._draw(); }, { once: true });
           this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
+          this.shadowRoot.addEventListener("toggle", (ev) => P.ui.onToggle(this, ev), true);   /* #617: a row opened or closed */
         }
         this._w = this._chartWidth();
         P.charts.setWidth(this._w);
         const m = D.buildModel(this._hass, this._config, this._buf, Date.now() / 1000, this._ui.range);
-        m.buf = this._buf;
+        m.buf = this._buf; this._lastModel = m;
         const a = P.assess.assess(m);
         const root = this.shadowRoot.getElementById("root");
         root.setAttribute("lang", m.lang);
-        dcmPatch(root, P.render.render(m, a, this._config, this._ui));
+        dcmPatch(root, P.render.render(m, a, this._config, this._ui)); if (this._ui.tab === "control" && m.ctl && m.ctl.a.blueprint_catalog) P.bpsync.load(this);   /* #625 */
         this._diagInfo = { lang: m.lang, ids: m.ids };
         this._diagDraw();
+        if (!this._setup && window.DcmSetup) {
+          this._setup = window.DcmSetup.mount(this, { card: "efficiency", version: CARD_VERSION, host: this.shadowRoot.querySelector("ha-card"),
+            root, diagBox: this._diagBox, info: () => this._diagInfo, entry: dcmDiagEntry, onControl: () => { this._ui.tab = "control"; this._sig = null; this._draw(); } });
+        }
+        if (this._setup) this._setup.draw();
       }
 
       _onClick(ev) {
@@ -381,6 +401,7 @@
           if (!act) continue;
           if (act === "tab") this._ui.tab = el.getAttribute("data-tab");
           else if (act === "todo") this._ui.tab = "advice";
+          else if (/^(bp|fc|bs)-/.test(act)) { this._ctlEntry = () => dcmDiagEntry(this._hass, this._ids); return (act[1] === "s" ? P.bpsync : P.control).click(this, el, act); }
           else if (act === "range") this._ui.range = el.getAttribute("data-range");
           else if (act === "set-lwt") {
             const v = Number(el.getAttribute("data-v"));
@@ -422,7 +443,7 @@
           { name: "default_tab", selector: { select: { mode: "dropdown", options: tabs } } },
           { name: "range", selector: { select: { mode: "dropdown", options: Object.keys(D.RANGES).map((r) => opt(r, r)) } } },
           { name: "tabs", selector: { select: { multiple: true, options: tabs } } },
-          { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français")] } } },
+          { name: "language", selector: { select: { mode: "dropdown", options: [opt("", "Auto (Home Assistant)"), opt("en", "English"), opt("nl", "Nederlands"), opt("fr", "Français"), opt("it", "Italiano")] } } },
           { name: "show_help", selector: { boolean: {} } },
           { name: "min_flow", selector: { number: { min: 0, max: 100, step: 0.5, mode: "box", unit_of_measurement: "l/min" } } },
           { name: "target_dt", selector: { number: { min: 2, max: 15, step: 0.5, mode: "box", unit_of_measurement: "K" } } },

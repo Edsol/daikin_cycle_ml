@@ -5,13 +5,15 @@ from typing import Any
 
 DOMAIN = "daikin_cycle_ml"
 NAME = "Daikin Cycle ML"
-VERSION = "1.33.0"
+VERSION = "1.40.1"
 
 # --- Coordinator ---
 UPDATE_INTERVAL_SECONDS = 30
 
 # R288: dt_s cap and warning threshold for energy accumulator.
 ENERGY_DT_CAP_S = 300.0
+# BUH within this long after a defrost belongs to the defrost (water recovery)
+DEFROST_BUH_RECOVERY_S = 900.0
 # R315 safety net: force-close runaway cycles (stuck pump signal, etc).
 # 48h covers legitimate long modulating runs (weather-compensated
 # Daikin units routinely exceed 18h in steady winter operation);
@@ -311,6 +313,9 @@ MODEL_LABELS = {
 # --- Core attribute keys (fixed set, not user-selectable) ---
 ATTR_COP = "COP"
 ATTR_INV_FREQUENCY_RPS = "INV frequency (rps)"
+# #615: the P1/P2 bridge's compressor on/off, for a bridge that publishes no
+# compressor frequency (EVLQ hybrid): it starts and ends runs in its place.
+ATTR_COMPRESSOR_ON_P1P2 = "Compressor on (P1/P2)"
 ATTR_INV_FREQUENCY_2_RPS = "INV frequency 2 (rps)"
 ATTR_OPERATION_MODE = "Operation Mode"
 ATTR_IU_OPERATION_MODE = "I/U operation mode"
@@ -522,6 +527,8 @@ NOTIF_ID_COP_VS_DATASHEET_LOW = f"{DOMAIN}_cop_vs_datasheet_low"
 NOTIF_ID_DB_RETENTION_WARNING = f"{DOMAIN}_db_retention_warning"
 NOTIF_ID_KMEANS_RETRAIN_STALE = f"{DOMAIN}_kmeans_retrain_stale"
 NOTIF_ID_ENERGY_DAILY_ANOMALY = f"{DOMAIN}_energy_daily_anomaly"
+NOTIF_ID_BLUEPRINT_MANUAL_CHANGE = f"{DOMAIN}_blueprint_manual_change"
+NOTIF_ID_BLUEPRINT_HUNTING = f"{DOMAIN}_blueprint_hunting"
 
 # --- Brine exclusion (confirmed absent on EPRA12: always 0) ---
 BRINE_ALWAYS_ZERO = True
@@ -576,6 +583,8 @@ ALERT_TYPE_EMOJI = {
     "kmeans_retrain_stale": "\u2699\uFE0F",
     "energy_daily_anomaly": "\u26A1\uFE0F",
     "short_cycling_pattern": "🔄",
+    "blueprint_manual_change": "\u270B",
+    "blueprint_hunting": "\U0001F501",
 }
 
 # Status update (periodic summary) - opt-in, default off
@@ -671,12 +680,17 @@ ML_V2_RELEARN_MARKER = "data_migration_ml_v2_completed"
 # #508: period reports built once from all history kept so far
 REPORTS_BACKFILL_MARKER = "data_migration_reports_v1_completed"
 # #495 PR 2: building day values rebuilt from history once
-BUILDING_REBUILD_MARKER = "data_migration_building_v1_completed"
-BUILDING_ROOM_STATS_MARKER = "data_migration_building_room_stats_v1_completed"
+# v2 (#583): run once more, for the day the update was installed (its
+# rebuilt values were lost at its next build) and to judge the days again
+BUILDING_REBUILD_MARKER = "data_migration_building_v2_completed"
+BUILDING_ROOM_STATS_MARKER = "data_migration_building_room_stats_v2_completed"
 # #495 home profile (Configure -> Home profile, PR 5)
 CONF_FLOOR_AREA_M2 = "floor_area_m2"
 CONF_DESIGN_TEMP_C = "design_temp_c"
 CONF_REF_INDOOR_C = "ref_indoor_c"
+# the room temperature wanted (thermostat target, input_number, number or sensor):
+# for leaving-water control without a Daikin room thermostat
+CONF_ROOM_SETPOINT_ENTITY = "room_setpoint_entity"
 CONF_HOME_TYPE = "home_type"
 CONF_BUILD_PERIOD = "build_period"
 CONF_HEATING_SYSTEM = "heating_system"
@@ -684,13 +698,17 @@ CONF_SCREED_CM = "screed_thickness_cm"
 CONF_CALC_HEAT_LOSS_W = "calc_heat_loss_w"
 CONF_OUTDOOR_SENSOR = "outdoor_sensor_entity"
 CONF_ROOM_SOURCE = "room_source"
+CONF_WEATHER_ENTITY = "weather_entity"   # #547 A PR 4: hourly forecast for the heat forecast
 ROOM_SOURCES = ("auto", "sensor", "unit", "combined")
+# #596: forecast-aware trim advice, opt-in (off by default); "advise" = shadow mode
+CONF_LWT_TRIM_FORECAST = "lwt_trim_forecast"
+LWT_TRIM_FORECAST_MODES = ("off", "advise", "follow")
 HOME_TYPES = ("unknown", "detached", "semi_detached", "terraced", "apartment", "bungalow")
 BUILD_PERIODS = ("unknown", "before_1975", "1975_1995", "1996_2014", "2015_later", "renovated")
 HEATING_SYSTEMS = ("unknown", "underfloor", "radiators", "mixed", "fan_coils")
 HOME_PROFILE_KEYS = (CONF_FLOOR_AREA_M2, CONF_HOME_TYPE, CONF_BUILD_PERIOD, CONF_HEATING_SYSTEM,
                      CONF_SCREED_CM, CONF_DESIGN_TEMP_C, CONF_REF_INDOOR_C, CONF_CALC_HEAT_LOSS_W,
-                     CONF_OUTDOOR_SENSOR, CONF_ROOM_SOURCE)
+                     CONF_OUTDOOR_SENSOR, CONF_ROOM_SOURCE, CONF_WEATHER_ENTITY)
 DETECTOR_STATE_KEY = "cycle_detector_state"
 # #417: persist a running cycle at least this often (restore keeps samples)
 DETECTOR_PERSIST_S = 900.0
@@ -709,8 +727,9 @@ DEFAULT_SETPOINT_OSC_MIN_DELTA = 0.5
 LANG_EN = "en"
 LANG_NL = "nl"
 LANG_FR = "fr"
-NOTIFICATION_LANGUAGES = [LANG_EN, LANG_NL, LANG_FR]
-# #463: "auto" = the Home Assistant language (en / nl / fr, else English)
+LANG_IT = "it"
+NOTIFICATION_LANGUAGES = [LANG_EN, LANG_NL, LANG_FR, LANG_IT]
+# #463: "auto" = the Home Assistant language (en / nl / fr / it, else English)
 LANG_AUTO = "auto"
 # #463: English for everyone unless the user picks a language; "auto"
 # (Home Assistant language) is an option the user chooses.
@@ -758,6 +777,9 @@ ALERT_GROUP_MAP = {
     "high_cycle_rate": ALERT_GROUP_SHORT_CYCLE,
     "cop_vs_datasheet_low": ALERT_GROUP_COP_STOOKLIJN,
     "short_cycling_pattern": "short_cycle",
+    # #574: official blueprints write setpoints
+    "blueprint_manual_change": ALERT_GROUP_SETPOINT,
+    "blueprint_hunting": ALERT_GROUP_SETPOINT,
 }
 
 # Alert thresholds (PR C: unify magic numbers)
@@ -825,6 +847,19 @@ STOOKLIJN_STATE_LABEL_FR = {
     "verlaag_lwt_2c": "Baisser le départ d'eau de 2 °C",
     "verhoog_lwt_2c": "Monter le départ d'eau de 2 °C",
     "geen_data": "Pas de données",
+}
+STOOKLIJN_STATE_LABEL_IT = {
+    "keep": "Mantieni la mandata attuale",
+    "lower_lwt": "Abbassa la mandata di {step} °C",
+    "raise_lwt": "Alza la mandata di {step} °C",
+    "no_data": "Nessun dato",
+    "unknown": "Sconosciuto",
+    "behoud": "Mantieni la mandata attuale",
+    "verlaag_lwt": "Abbassa la mandata di {step} °C",
+    "verhoog_lwt": "Alza la mandata di {step} °C",
+    "verlaag_lwt_2c": "Abbassa la mandata di 2 °C",
+    "verhoog_lwt_2c": "Alza la mandata di 2 °C",
+    "geen_data": "Nessun dato",
 }
 
 # --- B6: cop_hourly REST API + curve sensor ---
@@ -915,6 +950,8 @@ ALERT_DEDUP_DEFAULTS: dict[str, int] = {
     "kmeans_retrain_stale": 1440,
     "energy_daily_anomaly": 1440,
     "short_cycling_pattern": 60,
+    "blueprint_manual_change": 360,
+    "blueprint_hunting": 1440,
 }
 
 

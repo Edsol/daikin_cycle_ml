@@ -30,15 +30,17 @@
                 "description": "Seuils qui décident quand le compresseur est compté en marche.\n\n- **Seuil de vitesse compresseur** (3 par défaut) : en marche quand la vitesse (tr/s) ≥ ce seuil. Augmenter pour ignorer les pointes brèves.\n- **Capteur de puissance** (facultatif) : utilisé en secours quand la vitesse n'est pas disponible.\n- **Seuil de puissance de secours** (200 W par défaut) : plus bas = plus sensible.",
                 "data": {
                     "compressor_rps_threshold": "Seuil de vitesse compresseur (tr/s)",
-                    "power_sensor_entity": "Capteur de puissance (secours, facultatif)",
+                    "power_sensor_entity": "Compteur de puissance (facultatif, recommandé)",
                     "fallback_power_threshold_w": "Seuil de puissance de secours",
-                    "indoor_temp_sensor": "Capteur de température intérieure"
+                    "indoor_temp_sensor": "Capteur de température intérieure",
+                    "room_setpoint_entity": "Consigne de la pièce (facultatif)"
                 },
                 "data_description": {
                     "compressor_rps_threshold": "Compresseur en marche quand la vitesse ≥ cette valeur. 3 par défaut. Augmenter pour ignorer les pointes brèves.",
-                    "power_sensor_entity": "Facultatif. Utilisé en secours quand la vitesse est absente ou nulle. Laisser vide pour désactiver.",
+                    "power_sensor_entity": "Facultatif, recommandé. Puissance électrique de la pompe à chaleur mesurée par un compteur (W ou kW, pas kWh), par exemple un Shelly. Renseigné, il est la première source de la puissance électrique, de l'énergie et de chaque COP ; sans lui, la valeur d'ESPAltherma ou une estimation est utilisée. Il distingue aussi marche et arrêt quand la vitesse du compresseur (RPS) manque. Si le compteur mesure aussi l'appoint électrique, laissez vide le capteur de puissance de l'appoint. Laisser vide pour désactiver.",
                     "fallback_power_threshold_w": "Seuil de puissance (W) du capteur de secours. 200 par défaut. Plus bas = plus sensible.",
-                    "indoor_temp_sensor": "Capteur facultatif de température intérieure (utilisé par l'apprentissage et les garde-fous de confort)."
+                    "indoor_temp_sensor": "Capteur facultatif de température intérieure (utilisé par l'apprentissage et les garde-fous de confort).",
+                    "room_setpoint_entity": "Facultatif. La température de pièce voulue : un thermostat (sa consigne), un input_number, un number ou un capteur. Sans elle, la consigne de pièce Daikin (RT setpoint) est utilisée, sinon la température intérieure de référence du profil du logement. Réglez-la si vous régulez sur l'eau de départ sans thermostat d'ambiance Daikin."
                 }
             },
             "pendulum": {
@@ -244,6 +246,7 @@
                     "threeway_valve": "Vanne 3 voies vers le ballon (marche = eau chaude)",
                     "defrost": "Dégivrage",
                     "compressor_hz": "Fréquence du compresseur (le pont l'appelle rpm, c'est en Hz)",
+                    "compressor_on": "Compresseur marche/arrêt (sans fréquence)",
                     "leaving_r2t": "Départ d'eau R2T",
                     "leaving_r1t": "Départ avant l'appoint (R1T, eau)",
                     "inlet_r4t": "Retour d'eau R4T",
@@ -264,7 +267,8 @@
                     "op_cooling": "Habituellement `…_mode_climate_cooling`. Vide sans refroidissement.",
                     "threeway_valve": "Habituellement `…_dhw_valve_dhw_tank`. Vide sans ballon d'eau chaude.",
                     "defrost": "Habituellement `…_mode_defrost_active`.",
-                    "compressor_hz": "Habituellement `…_mode_compressor_rpm`.",
+                    "compressor_hz": "Habituellement `…_mode_compressor_rpm`. Pas publiée par tous les ponts : remplissez alors le compresseur marche/arrêt ci-dessous.",
+                    "compressor_on": "Habituellement `…_mode_compressor`. Suffit seul quand le pont ne publie pas de fréquence (certains hybrides) ; la fréquence est utilisée quand les deux sont remplis.",
                     "leaving_r2t": "Habituellement `…_sensors_temperature_r2t_leaving_water`.",
                     "leaving_r1t": "Habituellement `…_sensors_temperature_r1t_hp2gas_water`.",
                     "inlet_r4t": "Habituellement `…_sensors_temperature_r4t_return_water`.",
@@ -348,15 +352,17 @@
                     "sensors": {
                         "name": "Capteurs",
                         "data": {
-                            "power_sensor_entity": "Capteur de puissance (secours)",
+                            "power_sensor_entity": "Compteur de puissance (facultatif, recommandé)",
                             "cop_sensor_entity": "Capteur de COP",
                             "indoor_temp_sensor": "Capteur de température intérieure",
+                            "room_setpoint_entity": "Consigne de la pièce (facultatif)",
                             "buh_power_sensor_entity": "Capteur de puissance de l'appoint (BUH)"
                         },
                         "data_description": {
-                            "power_sensor_entity": "Facultatif. Utilisé en secours quand la vitesse du compresseur est absente.",
+                            "power_sensor_entity": "Facultatif, recommandé. Puissance électrique de la pompe à chaleur mesurée par un compteur (W ou kW, pas kWh), par exemple un Shelly. Renseigné, il est la première source de la puissance électrique, de l'énergie et de chaque COP ; sans lui, la valeur d'ESPAltherma ou une estimation est utilisée. Il distingue aussi marche et arrêt quand la vitesse du compresseur (RPS) manque. Si le compteur mesure aussi l'appoint électrique, laissez vide le capteur de puissance de l'appoint. Laisser vide pour désactiver.",
                             "cop_sensor_entity": "Capteur de COP global, par ex. sensor.altherma_global_cop. Utilisé pour les échantillons de COP.",
                             "indoor_temp_sensor": "Facultatif. Utilisé par l'apprentissage et les garde-fous de confort.",
+                            "room_setpoint_entity": "Facultatif. La température de pièce voulue : un thermostat (sa consigne), un input_number, un number ou un capteur. Sans elle, la consigne de pièce Daikin (RT setpoint) est utilisée, sinon la température intérieure de référence du profil du logement. Réglez-la si vous régulez sur l'eau de départ sans thermostat d'ambiance Daikin.",
                             "buh_power_sensor_entity": "Facultatif. Compteur de l'appoint électrique s'il est sur son propre circuit (ex. sensor.weerstand_power). Ajouté au capteur de puissance pour la puissance électrique et le COP ; pas utilisé pour détecter le compresseur."
                         }
                     },
@@ -633,7 +639,9 @@
                     "alert_agg_kmeans_retrain_stale_min": "Fenêtre : apprentissage en retard",
                     "alert_agg_energy_daily_anomaly_min": "Fenêtre : consommation anormale",
                     "alert_agg_short_cycling_pattern_min": "Fenêtre : série de cycles courts",
-                    "alert_agg_cop_physically_impossible_min": "Fenêtre : COP impossible"
+                    "alert_agg_cop_physically_impossible_min": "Fenêtre : COP impossible",
+                    "alert_agg_blueprint_manual_change_min": "Fenêtre modification manuelle pendant un blueprint",
+                    "alert_agg_blueprint_hunting_min": "Fenêtre blueprint instable"
                 },
                 "data_description": {
                     "alert_agg_pendulum_hourly_min": "Par défaut : 60 min",
@@ -656,7 +664,9 @@
                     "alert_agg_kmeans_retrain_stale_min": "Fenêtre anti-répétition de cette alerte.",
                     "alert_agg_energy_daily_anomaly_min": "Fenêtre anti-répétition de cette alerte.",
                     "alert_agg_short_cycling_pattern_min": "Par défaut : 60 min",
-                    "alert_agg_cop_physically_impossible_min": "Par défaut : 1440 min"
+                    "alert_agg_cop_physically_impossible_min": "Par défaut : 1440 min",
+                    "alert_agg_blueprint_manual_change_min": "Par défaut 360 min (6 h).",
+                    "alert_agg_blueprint_hunting_min": "Par défaut 1440 min (24 h)."
                 }
             },
             "notifications_test_menu": {
@@ -757,7 +767,9 @@
                     "ref_indoor_c": "Température intérieure de référence",
                     "calc_heat_loss_w": "Déperdition calculée (installateur)",
                     "outdoor_sensor_entity": "Sonde extérieure (facultatif)",
-                    "room_source": "Température intérieure de"
+                    "room_source": "Température intérieure de",
+                    "weather_entity": "Prévisions météo (facultatif)",
+                    "lwt_trim_forecast": "Conseil de correction prévisionnel"
                 },
                 "data_description": {
                     "floor_area_m2": "Surface chauffée en m². Nécessaire pour les W/m² et la classe d'isolation. 0 = non défini.",
@@ -769,7 +781,9 @@
                     "ref_indoor_c": "Température intérieure du calcul de puissance de pointe. Par défaut 20.",
                     "calc_heat_loss_w": "Déperdition à la température de base selon le calcul de l'installateur (W), comparée à la valeur mesurée. 0 = non défini.",
                     "outdoor_sensor_entity": "Une sonde de température extérieure à l'ombre pour les valeurs du bâtiment, au lieu de la sonde de l'unité (que le soleil et le dégivrage peuvent fausser). Vide = sonde de l'unité.",
-                    "room_source": "Quelle mesure intérieure les valeurs du bâtiment utilisent. Automatique : la sonde de pièce choisie à la configuration (Configurer → Appareil), sinon la mesure de la pompe à chaleur ou du thermostat P1/P2. Moyenne des deux : la moyenne des deux quand elles sont à 3 K près (deux pièces décrivent mieux tout le logement)."
+                    "room_source": "Quelle mesure intérieure les valeurs du bâtiment utilisent. Automatique : la sonde de pièce choisie à la configuration (Configurer → Appareil), sinon la mesure de la pompe à chaleur ou du thermostat P1/P2. Moyenne des deux : la moyenne des deux quand elles sont à 3 K près (deux pièces décrivent mieux tout le logement).",
+                    "weather_entity": "Une entité météo avec des prévisions horaires (température, nuages). La prévision de chauffage les utilise alors pour le reste de la journée et demain au lieu de la température extérieure du jour. Vide = pas de prévisions. Gratuit, sans compte ni clé API : Open-Meteo Enhanced (open_meteo_local ; nuages par heure, jours locaux). Sans prévisions, la prévision reprend la météo du jour.",
+                    "lwt_trim_forecast": "Désactivé : rien n'est calculé. Conseiller : Daikin Cycle ML anticipe sur le temps de réaction du plancher (prévision météo, soleil, déperditions mesurées) et publie de combien de degrés l'eau de départ doit changer à partir de maintenant (capteur Correction LWT recommandée, 0 = la garder) ; rien ne la suit, l'onglet Pilotage la compare aux pas de l'ajustement confort. Suivre : le blueprint d'ajustement confort (1.2.1) fait un pas dans le sens du conseil, 1 K par temps d'attente dans ses limites, jamais contre une pièce trop froide ou trop chaude, et garde sa règle de pièce tant que le conseil est inconnu. Nécessite une entité météo et des déperditions apprises."
                 }
             }
         },
@@ -958,6 +972,21 @@
             },
             "building_heat_balance": {
                 "name": "Bilan thermique du logement"
+            },
+            "heat_forecast": {
+                "name": "Prévision de chauffage"
+            },
+            "recommended_lwt_trim": {
+                "name": "Correction LWT recommandée"
+            },
+            "control": {
+                "name": "Pilotage",
+                "state": {
+                    "manual": "Manuel",
+                    "blueprint": "Blueprint",
+                    "external": "Externe",
+                    "mixed": "Blueprint + manuel"
+                }
             }
         },
         "binary_sensor": {
@@ -1074,7 +1103,7 @@
         },
         "no_flow_heat_loss": {
             "title": "Les déperditions ont besoin d'une mesure de débit",
-            "description": "Daikin Cycle ML mesure les déperditions de votre logement à partir du débit d'eau de la pompe à chaleur × (départ − retour). Aucun jour n'a eu de valeur de débit jusqu'ici : les déperditions, la puissance de pointe et la batterie thermique restent inconnues.\n\nVérifiez qu'ESPAltherma lit `Flow sensor (l/min)` (ou qu'une entité de débit est associée dans la configuration). Tout le reste fonctionne sans."
+            "description": "Daikin Cycle ML mesure les déperditions de votre logement à partir du débit d'eau de la pompe à chaleur × (départ − retour) pendant le chauffage. Aucun jour mesuré jusqu'ici n'a eu de valeur de chaleur, et la source ne donne pas de débit d'eau en ce moment : les déperditions, la puissance de pointe et la batterie thermique restent inconnues.\n\nVérifiez qu'ESPAltherma lit `Flow sensor (l/min)`, `Leaving water temp. after BUH (R2T)` (ou avant l'appoint, R1T) et `Inlet water temp.(R4T)` (ou que ces entités sont associées dans la configuration). Les jours reconstruits à partir de l'historique ne comptent pas ici. Tout le reste fonctionne sans."
         }
     },
     "services": {
@@ -1324,11 +1353,19 @@
                 },
                 "period_type": {
                     "name": "Type de période",
-                    "description": "day, week, month, year ou season."
+                    "description": "day, week, month, year, season, ou range (dates libres, avec start et end)."
                 },
                 "period": {
                     "name": "Période",
-                    "description": "2026-11-28, 2026-W48, 2026-11, 2026 ou 2026/27. Vide : la plus récente."
+                    "description": "2026-11-28, 2026-W48, 2026-11, 2026 ou 2026/27. Vide pour la plus récente."
+                },
+                "start": {
+                    "name": "Du",
+                    "description": "Premier jour d'une plage de dates (type de période range)."
+                },
+                "end": {
+                    "name": "Au",
+                    "description": "Dernier jour d'une plage de dates (type de période range)."
                 },
                 "mode": {
                     "name": "Mode",
@@ -1443,6 +1480,10 @@
                 "room_source": {
                     "name": "Température intérieure de",
                     "description": "Quelle mesure intérieure les valeurs du bâtiment utilisent. Automatique : la sonde de pièce choisie à la configuration (Configurer → Appareil), sinon la mesure de la pompe à chaleur ou du thermostat P1/P2. Moyenne des deux : la moyenne des deux quand elles sont à 3 K près (deux pièces décrivent mieux tout le logement)."
+                },
+                "weather_entity": {
+                    "name": "Prévisions météo",
+                    "description": "Une entité météo avec des prévisions horaires pour la prévision de chauffage (reste de la journée et demain)."
                 }
             }
         },
@@ -1453,6 +1494,148 @@
                 "entry_id": {
                     "name": "Entrée de configuration",
                     "description": "ID de l'entrée. Facultatif avec une seule pompe à chaleur."
+                }
+            }
+        },
+        "get_card_setup": {
+            "name": "Lire la configuration de la carte",
+            "description": "Ce que l'onglet Réglages d'une carte native affiche : les versions, les réglages utilisés par la carte (avec les libellés de Configurer), l'état des données et les règles.",
+            "fields": {
+                "entry_id": {
+                    "name": "Entrée de configuration",
+                    "description": "ID de l'entrée de configuration. Facultatif avec une seule pompe à chaleur."
+                },
+                "card": {
+                    "name": "Carte",
+                    "description": "La carte native."
+                },
+                "language": {
+                    "name": "Langue",
+                    "description": "Langue des libellés (en, nl, fr, it)."
+                }
+            }
+        },
+        "set_card_settings": {
+            "name": "Modifier les réglages de la carte",
+            "description": "Modifie les réglages d'une carte native (les mêmes options et plages que Configurer). Administrateurs uniquement ; une valeur vide rétablit la valeur par défaut. L'enregistrement recharge l'intégration.",
+            "fields": {
+                "entry_id": {
+                    "name": "Entrée de configuration",
+                    "description": "ID de l'entrée de configuration. Facultatif avec une seule pompe à chaleur."
+                },
+                "card": {
+                    "name": "Carte",
+                    "description": "La carte native."
+                },
+                "settings": {
+                    "name": "Réglages",
+                    "description": "Les options à modifier, par clé d’option, p. ex. short_run_threshold_min: 25."
+                }
+            }
+        },
+        "notify": {
+            "name": "Notifier",
+            "description": "Envoie un message comme Daikin Cycle ML envoie ses alertes : vers la cible de notification choisie dans Configurer, avec ses heures calmes, sinon en notification persistante. Utilisé par les blueprints officiels.",
+            "fields": {
+                "entry_id": {
+                    "name": "Entrée de configuration",
+                    "description": "ID de l'entrée. Facultatif avec une seule pompe à chaleur."
+                },
+                "message": {
+                    "name": "Message",
+                    "description": "Le texte à envoyer."
+                },
+                "title": {
+                    "name": "Titre",
+                    "description": "Première ligne facultative, aussi le titre de la notification persistante."
+                },
+                "respect_quiet_hours": {
+                    "name": "Respecter les heures calmes",
+                    "description": "Ne pas envoyer pendant les heures calmes définies dans Configurer."
+                },
+                "persistent": {
+                    "name": "Notification persistante",
+                    "description": "L'afficher aussi dans Home Assistant. Vide suit Configurer (seulement si aucune cible ne l'a reçu)."
+                }
+            }
+        },
+        "report_action": {
+            "name": "Signaler une action de blueprint",
+            "description": "Enregistre ce qu'un blueprint officiel Daikin Cycle ML vient de faire (un pas, arrêt, démarrage, pause, écriture refusée...). Daikin Cycle ML montre alors qui pilote la pompe à chaleur, juge si le blueprint fonctionne bien et garde son délai et sa dernière synchronisation : aucune entrée auxiliaire n'est nécessaire.",
+            "fields": {
+                "automation": {
+                    "name": "Automatisation",
+                    "description": "L'automatisation ou le script qui a exécuté le blueprint (this.entity_id)."
+                },
+                "blueprint": {
+                    "name": "Blueprint",
+                    "description": "Nom de fichier du blueprint sans .yaml."
+                },
+                "version": {
+                    "name": "Version",
+                    "description": "Version du blueprint."
+                },
+                "kind": {
+                    "name": "Type",
+                    "description": "step, stop, start, hold, release, pause, resume, sync, refresh, refused ou notify."
+                },
+                "entity": {
+                    "name": "Entité",
+                    "description": "L'entité écrite."
+                },
+                "old": {
+                    "name": "Ancienne valeur",
+                    "description": "La valeur avant l'écriture."
+                },
+                "new": {
+                    "name": "Nouvelle valeur",
+                    "description": "La valeur écrite."
+                },
+                "reason": {
+                    "name": "Raison",
+                    "description": "Pourquoi, en quelques mots."
+                },
+                "cooldown_h": {
+                    "name": "Délai",
+                    "description": "Le délai du blueprint en heures (juge la stabilisation)."
+                },
+                "target": {
+                    "name": "Température ambiante cible",
+                    "description": "La température ambiante visée par le blueprint."
+                },
+                "at_limit": {
+                    "name": "À sa limite",
+                    "description": "La nouvelle valeur est la plus basse ou la plus haute que le blueprint peut régler."
+                },
+                "paused": {
+                    "name": "Automatisations en pause",
+                    "description": "Automatisations mises en pause par la garde d'apprentissage."
+                },
+                "entry_id": {
+                    "name": "Entrée de configuration",
+                    "description": "ID de l'entrée de configuration. Facultatif avec une seule pompe à chaleur."
+                }
+            }
+        },
+        "set_blueprint_active": {
+            "name": "Activer ou désactiver un blueprint",
+            "description": "Active ou désactive une automatisation qui utilise un blueprint officiel Daikin Cycle ML. À l'activation, les blueprints qui entreraient en conflit avec elle sont désactivés (sauf choix contraire).",
+            "fields": {
+                "automation": {
+                    "name": "Automatisation",
+                    "description": "L'automatisation qui utilise le blueprint."
+                },
+                "active": {
+                    "name": "Active",
+                    "description": "Activée ou désactivée."
+                },
+                "turn_off_conflicting": {
+                    "name": "Désactiver les blueprints en conflit",
+                    "description": "Désactive les blueprints qui ne peuvent pas fonctionner avec celui-ci."
+                },
+                "entry_id": {
+                    "name": "Entrée de configuration",
+                    "description": "ID de l'entrée de configuration. Facultatif avec une seule pompe à chaleur."
                 }
             }
         }
@@ -1535,6 +1718,22 @@
                 "unit": "Pompe à chaleur / thermostat seulement",
                 "combined": "Moyenne des deux"
             }
+        },
+        "card_setup_card": {
+            "options": {
+                "daily_summary": "Résumé du jour",
+                "efficiency": "Efficacité",
+                "performance": "Performances PAC",
+                "reports": "Rapports",
+                "building": "Bâtiment"
+            }
+        },
+        "lwt_trim_forecast": {
+            "options": {
+                "off": "Désactivé",
+                "advise": "Conseiller (fantôme, rien ne le suit)",
+                "follow": "Suivre (l'ajustement confort va dans son sens)"
+            }
         }
     },
     "exceptions": {
@@ -1561,6 +1760,18 @@
         },
         "building_recompute_failed": {
             "message": "Les valeurs du bâtiment n'ont pas pu être recalculées. Voir le journal."
+        },
+        "report_range_needs_dates": {
+            "message": "Une plage de dates demande une date de début et une date de fin."
+        },
+        "setting_not_allowed": {
+            "message": "{key} n'est pas un réglage de la carte {card}."
+        },
+        "setting_invalid": {
+            "message": "{value} n'est pas une valeur valide pour {key}."
+        },
+        "not_a_blueprint": {
+            "message": "{entity} n'utilise pas de blueprint officiel Daikin Cycle ML."
         }
     }
 }

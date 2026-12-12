@@ -17,7 +17,7 @@ zijn ook in het Nederlands.
 
 ## 1. Wat je nodig hebt
 
-- **Home Assistant** 2026.9 of nieuwer, met **HACS**;
+- **Home Assistant** 2026.9 of nieuwer, met de **Marketplace** (HACS vóór Home Assistant 2026.11);
 - **ESPAltherma** die je warmtepomp uitleest: de klassieke ene sensor
   (v1, meestal `sensor.althermasensors` met alle waarden als attributen)
   of de losse entiteiten van ESPAltherma v2 (`sensor.espaltherma_*`);
@@ -46,7 +46,7 @@ publiceert in **Ontwikkelhulpmiddelen → Statussen**.
 
 ## 2. Installeren
 
-1. **HACS → Integraties →** zoek **Daikin Cycle ML** → **Downloaden**. Niet
+1. **Instellingen → Marketplace →** zoek **Daikin Cycle ML** → **Downloaden**. Niet
    gevonden? Voeg eerst `https://github.com/elRadix/daikin_cycle_ml` toe als
    aangepaste repository (categorie *Integratie*).
 2. **Herstart Home Assistant.**
@@ -123,6 +123,14 @@ Met de P1/P2 MQTT-bridge van Arnold Niessen (geen ESPAltherma nodig):
 
 ![Stap P1/P2 MQTT-bridge](../images/setup/nl/11-p1p2-map.png)
 
+**Instellingen wijzigen via de bridge** ([#603](https://github.com/elRadix/daikin_cycle_ml/issues/603)): field settings (ook de
+stooklijn 1-00..1-03) en de stille modus wijzigen werkt op split hybrides,
+mogelijk op de EJHA04* monobloc hybrides, en niet op de meeste of alle
+full-electrics. De AWT-offset werkt op alles. De bridge meldt een
+genegeerde wijziging niet terug, dus de blueprints schrijven field settings
+en stille modus alleen op units die ze aannemen. Kies het juiste model: de
+bridge meldt het model niet.
+
 Zet in de bridge de tellers aan (`switch.<prefix>_bridge_counter_request_function`),
 dan komen ook de energietellers en de veldinstellingen binnen. Alles over
 de bridge: [P1/P2 MQTT bridge](../P1P2.md) (Engels).
@@ -149,12 +157,20 @@ id als een voorbeeld niet overeenkomt.
 
 ## 5. De kaarten
 
-Drie kaarten die de integratie zelf levert, zonder HACS-frontendkaarten:
+Drie kaarten die de integratie zelf levert, zonder frontendkaarten uit de Marketplace:
 **Kaart toevoegen → zoek *Daikin*** → Daily summary, Efficiency of
 Performance. Ze volgen de taal van Home Assistant (Nederlands inbegrepen)
 en de donkere modus. Na een update ververs je de browser één keer
 (`Ctrl`+`Shift`+`R`; in de app: naar beneden trekken).
 [Overzicht van de kaarten](../../dashboard/README.md) (Engels).
+
+**Weersverwachting.** De warmtevraag-prognose (Woning-, Efficiency- en
+Rapportenkaart) is veel beter met een weersverwachting; zonder vragen de
+kaarten erom. Installeer de gratis integratie
+[Open-Meteo Enhanced](https://github.com/sayurin/open_meteo_local) (geen
+account, geen API-sleutel, bewolking per uur), voeg die toe voor je zone
+*Thuis* en kies de `weather.*`-entiteit bij Configureren → Woningprofiel →
+*Weersverwachting*.
 
 ## 6. Hulp
 

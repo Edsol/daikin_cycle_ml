@@ -1,5 +1,107 @@
 # Changelog · Building card (native)
 
+## [1.7.0] - 2026-12-05
+
+### Added
+
+- A badge next to **⚙ Setup** says who controls the heat pump once an
+  automation uses a Daikin Cycle ML blueprint (#574): 🤖 *Controlled by
+  N blueprint(s)*, ✋ *Manual control*, orange when a blueprint needs a look
+  or a setting it controls was changed by hand. Tap it for the Control
+  sensor; the Efficiency card's Control tab has the details and the on / off
+  switches.
+
+## [1.6.1] - 2026-12-05
+
+### Fixed
+
+- Diagnostics **Download** (#572): the file is named
+  `daikin_cycle_ml_diagnostics_<date>_<time>.json` (for example
+  `..._2026-12-05_1430.json`). In the Home Assistant Android app it was
+  saved under a random name; the app now gets the file with this name.
+
+## [1.6.0] - 2026-12-05
+
+### Added
+
+- **Setup** tab (#588): versions, the status of every input the card
+  needs with what to do when one is missing, the rules and numbers it
+  judges by, its own Configure settings (an administrator can save them),
+  links to the docs, a prefilled bug report and the diagnostics buttons
+  (moved here from the bottom of the card). EN / NL / FR / IT.
+
+## [1.5.2] - 2026-12-05
+
+### Fixed
+
+- **Profile** tab (#571): a saved profile is now used and shown again (the
+  integration reloads after *Save*; it did not before). The tab is the
+  Configure → Home profile form: the same eleven fields in its order, the
+  *Weather forecast* included, under four headings (Home, Heating, Design
+  and installer, Sensors and forecast). Empty number fields show the value
+  used instead (design -7 °C, indoor 20 °C). EN / NL / FR / IT.
+- **Overview** / **Heat loss**: a negative heat loss from a fit of a few
+  days is no longer shown as the learning value.
+
+## [1.5.1] - 2026-12-05
+
+### Added
+
+- **Live** tab, below *Today so far*: a note when no weather forecast is set up (#585). Without one
+  the rest of today and tomorrow are forecast from today's weather, which
+  is 20-25 % off in a warming or cooling week. The note names a free source
+  (Open-Meteo Enhanced: no account, no API key) and where to choose it
+  (Configure → Home profile → Weather forecast). A weather entity that could
+  not be read gets its own note. EN / NL / FR / IT.
+
+## [1.5.0] - 2026-11-29
+
+### Added
+
+- **Live** tab: a *Today so far* row (#547), with the electricity used
+  against what the house and the weather called for by now (the bar and the
+  expected mark, the difference in %), and the expected total for today and
+  tomorrow. Tap it for the explanation: how it is computed, tomorrow's
+  outdoor temperature, the forecast source and its confidence. Needs the
+  Heat forecast sensor of Daikin Cycle ML.
+
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- **Live** tab (first and default): a cross-section of the house as it runs
+  now. The outdoor unit (green while the sun covers it, compressor speed at
+  the fan, model, ΔT and flow), the water to the heat emitters (underfloor
+  loops in section with a pulse along them, radiators, fan coils, mixed, or
+  two storeys with `upstairs`), heat loss through the roof and insulated
+  walls, the floor battery, solar panels with the sun beaming to them
+  (`pv_entity`), a gas boiler's chimney (hybrid unit or `boiler: on`) and a
+  night sky after sunset (`night`). Every part, tile and bar opens an
+  explanation (EN / NL / FR / IT), also with Enter. The tiles show the
+  Overview's figures (heat loss ± uncertainty or learning, peak load, W/m²
+  with the class).
+- Options `emitters`, `upstairs`, `pv_entity`, `boiler`, `night` in the
+  visual editor.
+
+## [1.3.0] - 2026-11-29
+
+### Added
+
+- **Italian** (`language: it`, or Home Assistant in Italian), contributed
+  by a user (#543). The visual editor offers *Italiano*; the card finds its
+  entities when their IDs were created in Italian; the diagnostics
+  download speaks Italian too.
+
+## [1.2.2] - 2026-11-29
+
+### Fixed
+
+- Home Assistant 2026.8+ device registry: the card finds its heat pump's
+  configuration entry through the device's `config_entry_id` first, the old
+  `config_entries` list only as a fallback. The list is removed in Home
+  Assistant 2027.8 and child devices never have it; the diagnostics
+  download and the services the card calls keep working.
+
 ## [1.2.1] - 2026-11-28
 
 ### Fixed

@@ -48,13 +48,15 @@
           "compressor_rps_threshold": "Compressor RPS threshold",
           "fallback_power_threshold_w": "Fallback power threshold",
           "indoor_temp_sensor": "Indoor temperature sensor",
-          "power_sensor_entity": "Power sensor (optional fallback)"
+          "room_setpoint_entity": "Room setpoint (optional)",
+          "power_sensor_entity": "Power meter (optional, recommended)"
         },
         "data_description": {
           "compressor_rps_threshold": "Compressor ON when RPS >= this value. Default 3. Increase to ignore brief spikes.",
           "fallback_power_threshold_w": "Power threshold (W) for the fallback sensor. Default 200. Lower = more sensitive.",
           "indoor_temp_sensor": "Optional sensor for indoor temperature (used for ML feature indoor_temp_avg).",
-          "power_sensor_entity": "Optional. Used as fallback when RPS is unavailable or zero. Leave empty to disable."
+          "room_setpoint_entity": "Optional. The room temperature you want: a thermostat (its target), an input_number, a number or a sensor. Without it the Daikin room setpoint (RT setpoint) is used, else the reference indoor temperature of the home profile. Set it when you control on leaving water and have no Daikin room thermostat.",
+          "power_sensor_entity": "Optional, recommended. Electrical power of the heat pump from a meter (W or kW, not kWh), for example a Shelly. When set it is the first source of the electrical power, the energy and every COP; without it the ESPAltherma value or an estimate is used. It also tells running from standing still when the compressor speed (RPS) is missing. If the meter also measures the backup heater, leave the backup-heater power sensor empty. Leave empty to disable."
         },
         "description": "Thresholds that decide when the compressor counts as ON.\n\n- **Compressor RPS threshold** (default 3): ON when RPS ≥ this. Increase to ignore brief spikes.\n- **Power sensor** (optional): used as fallback when RPS is unavailable.\n- **Fallback power threshold** (default 200 W): lower = more sensitive.",
         "title": "Cycle detection"
@@ -262,6 +264,7 @@
           "threeway_valve": "3-way valve to the tank (on = hot water)",
           "defrost": "Defrost",
           "compressor_hz": "Compressor frequency (the bridge calls it rpm, it is Hz)",
+          "compressor_on": "Compressor on/off (when there is no frequency)",
           "leaving_r2t": "Leaving water R2T",
           "leaving_r1t": "Leaving water before the backup heater (R1T, water)",
           "inlet_r4t": "Return water R4T",
@@ -282,7 +285,8 @@
           "op_cooling": "Usually `…_mode_climate_cooling`. Empty without cooling.",
           "threeway_valve": "Usually `…_dhw_valve_dhw_tank`. Empty without a hot-water tank.",
           "defrost": "Usually `…_mode_defrost_active`.",
-          "compressor_hz": "Usually `…_mode_compressor_rpm`.",
+          "compressor_hz": "Usually `…_mode_compressor_rpm`. Not published by every bridge: then fill in the compressor on/off below.",
+          "compressor_on": "Usually `…_mode_compressor`. Enough on its own when the bridge publishes no frequency (some hybrids); the frequency is used when both are set.",
           "leaving_r2t": "Usually `…_sensors_temperature_r2t_leaving_water`.",
           "leaving_r1t": "Usually `…_sensors_temperature_r1t_hp2gas_water`.",
           "inlet_r4t": "Usually `…_sensors_temperature_r4t_return_water`.",
@@ -554,6 +558,21 @@
       },
       "building_heat_balance": {
         "name": "Building heat balance"
+      },
+      "heat_forecast": {
+        "name": "Heat forecast"
+      },
+      "recommended_lwt_trim": {
+        "name": "Recommended LWT trim"
+      },
+      "control": {
+        "name": "Control",
+        "state": {
+          "manual": "Manual",
+          "blueprint": "Blueprint",
+          "external": "External",
+          "mixed": "Blueprint + manual"
+        }
       }
     }
   },
@@ -608,7 +627,7 @@
     },
     "no_flow_heat_loss": {
       "title": "Heat loss needs a flow measurement",
-      "description": "Daikin Cycle ML measures the heat loss of your house from the heat pump's water flow × (leaving − return water). No day so far had a flow value, so the heat loss, the peak load and the thermal battery stay unknown.\n\nCheck that ESPAltherma reads `Flow sensor (l/min)` (or that a flow entity is mapped in the setup). Everything else keeps working without it."
+      "description": "Daikin Cycle ML measures the heat loss of your house from the heat pump's water flow × (leaving − return water) while it heats. No day measured so far had a heat value, and the source gives no water flow now, so the heat loss, the peak load and the thermal battery stay unknown.\n\nCheck that ESPAltherma reads `Flow sensor (l/min)`, `Leaving water temp. after BUH (R2T)` (or before BUH, R1T) and `Inlet water temp.(R4T)` (or that these entities are mapped in the setup). Days rebuilt from the history do not count here. Everything else keeps working without it."
     }
   },
   "options": {
@@ -701,13 +720,15 @@
             "data": {
               "cop_sensor_entity": "COP sensor",
               "indoor_temp_sensor": "Indoor temperature sensor",
-              "power_sensor_entity": "Power sensor (fallback)",
+              "room_setpoint_entity": "Room setpoint (optional)",
+              "power_sensor_entity": "Power meter (optional, recommended)",
               "buh_power_sensor_entity": "BUH power sensor"
             },
             "data_description": {
               "cop_sensor_entity": "Global COP sensor, e.g. sensor.altherma_global_cop. Used for cop_samples.",
               "indoor_temp_sensor": "Optional. Used for the indoor_temp_avg feature (dim #10).",
-              "power_sensor_entity": "Optional. Used as fallback when RPS is unavailable.",
+              "room_setpoint_entity": "Optional. The room temperature you want: a thermostat (its target), an input_number, a number or a sensor. Without it the Daikin room setpoint (RT setpoint) is used, else the reference indoor temperature of the home profile. Set it when you control on leaving water and have no Daikin room thermostat.",
+              "power_sensor_entity": "Optional, recommended. Electrical power of the heat pump from a meter (W or kW, not kWh), for example a Shelly. When set it is the first source of the electrical power, the energy and every COP; without it the ESPAltherma value or an estimate is used. It also tells running from standing still when the compressor speed (RPS) is missing. If the meter also measures the backup heater, leave the backup-heater power sensor empty. Leave empty to disable.",
               "buh_power_sensor_entity": "Optional. Power meter of the backup heater when it is on its own circuit (e.g. sensor.weerstand_power). Added to the power sensor for electrical power and COP; not used for compressor detection."
             },
             "name": "Sensors"
@@ -807,7 +828,9 @@
           "alert_agg_source_stale_min": "Source stale window",
           "alert_agg_stooklijn_advies_min": "Heating curve advice window",
           "alert_agg_short_cycling_pattern_min": "Short cycling pattern window",
-          "alert_agg_cop_physically_impossible_min": "Physically impossible COP window"
+          "alert_agg_cop_physically_impossible_min": "Physically impossible COP window",
+          "alert_agg_blueprint_manual_change_min": "Manual change during blueprint control window",
+          "alert_agg_blueprint_hunting_min": "Blueprint hunting window"
         },
         "data_description": {
           "alert_agg_buh_excessive_min": "Default 1440 min (24 h).",
@@ -830,7 +853,9 @@
           "alert_agg_source_stale_min": "Default 60 min.",
           "alert_agg_stooklijn_advies_min": "Default 10080 min (7 days).",
           "alert_agg_short_cycling_pattern_min": "Default 60 min.",
-          "alert_agg_cop_physically_impossible_min": "Default 1440 min."
+          "alert_agg_cop_physically_impossible_min": "Default 1440 min.",
+          "alert_agg_blueprint_manual_change_min": "Default 360 min (6 h).",
+          "alert_agg_blueprint_hunting_min": "Default 1440 min (24 h)."
         },
         "description": "Minimum minutes between consecutive alerts of the same type. Applies to evaluate_alerts-routed alerts and the standalone cop_low and stooklijn_advies emitters.",
         "title": "Alert deduplication windows"
@@ -1057,7 +1082,9 @@
           "ref_indoor_c": "Reference indoor temperature",
           "calc_heat_loss_w": "Calculated heat loss (installer)",
           "outdoor_sensor_entity": "Outdoor sensor (optional)",
-          "room_source": "Room temperature from"
+          "room_source": "Room temperature from",
+          "weather_entity": "Weather forecast (optional)",
+          "lwt_trim_forecast": "Forecast trim advice"
         },
         "data_description": {
           "floor_area_m2": "Heated floor area in m². Needed for W/m² and the insulation class. 0 = not set.",
@@ -1069,7 +1096,9 @@
           "ref_indoor_c": "Indoor temperature of the peak-load calculation. Default 20.",
           "calc_heat_loss_w": "Heat loss at the design temperature from the installer's calculation (W), compared with the measured value. 0 = not set.",
           "outdoor_sensor_entity": "An outdoor temperature sensor in the shade for the building values, instead of the unit's own sensor (which the sun and defrost can bias). Empty = the unit's sensor.",
-          "room_source": "Which room reading the building values use. Automatic: the room sensor chosen in the setup (Configure → Device), else the heat pump's or P1/P2 thermostat's own reading. Mean of both: the average of the two when they are within 3 K (two rooms say more about the whole house)."
+          "room_source": "Which room reading the building values use. Automatic: the room sensor chosen in the setup (Configure → Device), else the heat pump's or P1/P2 thermostat's own reading. Mean of both: the average of the two when they are within 3 K (two rooms say more about the whole house).",
+          "weather_entity": "A weather entity with an hourly forecast (temperature, clouds). The heat forecast then uses it for the rest of today and tomorrow instead of today's outdoor temperature. Empty = no forecast. Free, no account or API key: Open-Meteo Enhanced (open_meteo_local; hourly clouds, local days). Without one the forecast repeats today's weather.",
+          "lwt_trim_forecast": "Off: nothing is computed. Advise: Daikin Cycle ML looks ahead over the floor's response time (weather forecast, sun, measured heat loss) and publishes how many degrees the leaving water should change from now (sensor Recommended LWT trim, 0 = keep it); nothing follows it, the Control tab compares it with the comfort trim's steps. Follow: the comfort trim blueprint (1.2.1) steps the way the advice points, 1 K per cooldown within its limits, never against a room that is too cold or too warm, and uses its room rule while the advice is unknown. Needs a weather entity and a learned heat loss."
         }
       }
     },
@@ -1154,6 +1183,22 @@
         "sensor": "Room sensor only",
         "unit": "Heat pump / thermostat only",
         "combined": "Mean of both"
+      }
+    },
+    "card_setup_card": {
+      "options": {
+        "daily_summary": "Daily summary",
+        "efficiency": "Efficiency",
+        "performance": "HP Performance",
+        "reports": "Reports",
+        "building": "Building"
+      }
+    },
+    "lwt_trim_forecast": {
+      "options": {
+        "off": "Off",
+        "advise": "Advise (shadow, nothing follows it)",
+        "follow": "Follow (the comfort trim steps the way it points)"
       }
     }
   },
@@ -1404,11 +1449,19 @@
         },
         "period_type": {
           "name": "Period type",
-          "description": "day, week, month, year or season."
+          "description": "day, week, month, year, season, or range (any dates, with start and end)."
         },
         "period": {
           "name": "Period",
-          "description": "2026-11-28, 2026-W48, 2026-11, 2026 or 2026/27. Empty: the newest."
+          "description": "2026-11-28, 2026-W48, 2026-11, 2026 or 2026/27. Empty for the newest."
+        },
+        "start": {
+          "name": "From",
+          "description": "First day of a date range (period type range)."
+        },
+        "end": {
+          "name": "To",
+          "description": "Last day of a date range (period type range)."
         },
         "mode": {
           "name": "Mode",
@@ -1523,6 +1576,10 @@
         "room_source": {
           "name": "Room temperature from",
           "description": "Which room reading the building values use. Automatic: the room sensor chosen in the setup (Configure → Device), else the heat pump's or P1/P2 thermostat's own reading. Mean of both: the average of the two when they are within 3 K (two rooms say more about the whole house)."
+        },
+        "weather_entity": {
+          "name": "Weather forecast",
+          "description": "A weather entity with an hourly forecast for the heat forecast (rest of today and tomorrow)."
         }
       }
     },
@@ -1530,6 +1587,148 @@
       "name": "Recompute building values",
       "description": "Fill days that still miss building values from the history kept, and refit the heat loss now.",
       "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry ID. Optional with one heat pump."
+        }
+      }
+    },
+    "get_card_setup": {
+      "name": "Get card setup",
+      "description": "What the Setup tab of a native card shows: the versions, the settings the card uses (with Configure's labels), the data status and the rules.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry ID. Optional with one heat pump."
+        },
+        "card": {
+          "name": "Card",
+          "description": "The native card."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Language of the labels (en, nl, fr, it)."
+        }
+      }
+    },
+    "set_card_settings": {
+      "name": "Set card settings",
+      "description": "Change the settings of one native card (the same options and ranges as Configure). Administrators only; an empty value restores the default. Saving reloads the integration.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry ID. Optional with one heat pump."
+        },
+        "card": {
+          "name": "Card",
+          "description": "The native card."
+        },
+        "settings": {
+          "name": "Settings",
+          "description": "The options to change, by option key, e.g. short_run_threshold_min: 25."
+        }
+      }
+    },
+    "notify": {
+      "name": "Notify",
+      "description": "Send a message the way Daikin Cycle ML sends its alerts: to the notify target chosen in Configure, with its quiet hours, else as a persistent notification. Used by the official blueprints.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry ID. Optional with one heat pump."
+        },
+        "message": {
+          "name": "Message",
+          "description": "The text to send."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Optional first line, also the title of the persistent notification."
+        },
+        "respect_quiet_hours": {
+          "name": "Respect quiet hours",
+          "description": "Do not send during the quiet hours set in Configure."
+        },
+        "persistent": {
+          "name": "Persistent notification",
+          "description": "Also show it in Home Assistant. Empty follows Configure (only when no notify target received it)."
+        }
+      }
+    },
+    "report_action": {
+      "name": "Report blueprint action",
+      "description": "Records what an official Daikin Cycle ML blueprint just did (a step, stop, start, pause, refused write...). Daikin Cycle ML then shows who controls the heat pump, judges whether the blueprint works well and keeps its cooldown and last sync, so no helpers are needed.",
+      "fields": {
+        "automation": {
+          "name": "Automation",
+          "description": "The automation or script that ran the blueprint (this.entity_id)."
+        },
+        "blueprint": {
+          "name": "Blueprint",
+          "description": "The blueprint's file name without .yaml."
+        },
+        "version": {
+          "name": "Version",
+          "description": "The blueprint's version."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "step, stop, start, hold, release, pause, resume, sync, refresh, refused or notify."
+        },
+        "entity": {
+          "name": "Entity",
+          "description": "The entity that was written."
+        },
+        "old": {
+          "name": "Old value",
+          "description": "The value before the write."
+        },
+        "new": {
+          "name": "New value",
+          "description": "The value written."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Why it was done, in a few words."
+        },
+        "cooldown_h": {
+          "name": "Cooldown",
+          "description": "The blueprint's cooldown in hours (judges settling)."
+        },
+        "target": {
+          "name": "Target room temperature",
+          "description": "The room temperature the blueprint aims for."
+        },
+        "at_limit": {
+          "name": "At its limit",
+          "description": "The new value is at the lowest or highest the blueprint may set."
+        },
+        "paused": {
+          "name": "Paused automations",
+          "description": "Automations the learning guard paused."
+        },
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry ID. Optional with one heat pump."
+        }
+      }
+    },
+    "set_blueprint_active": {
+      "name": "Activate or deactivate a blueprint",
+      "description": "Turns an automation that uses an official Daikin Cycle ML blueprint on or off. When it is turned on, the blueprints that would fight it are turned off (unless you choose otherwise).",
+      "fields": {
+        "automation": {
+          "name": "Automation",
+          "description": "The automation that uses the blueprint."
+        },
+        "active": {
+          "name": "Active",
+          "description": "On or off."
+        },
+        "turn_off_conflicting": {
+          "name": "Turn off conflicting blueprints",
+          "description": "Turn off the blueprints that may not run together with this one."
+        },
         "entry_id": {
           "name": "Config entry",
           "description": "Config entry ID. Optional with one heat pump."
@@ -1561,6 +1760,18 @@
     },
     "building_recompute_failed": {
       "message": "The building values could not be recomputed. See the log."
+    },
+    "report_range_needs_dates": {
+      "message": "A date range needs a start and an end date."
+    },
+    "setting_not_allowed": {
+      "message": "{key} is not a setting of the {card} card."
+    },
+    "setting_invalid": {
+      "message": "{value} is not a valid value for {key}."
+    },
+    "not_a_blueprint": {
+      "message": "{entity} does not use an official Daikin Cycle ML blueprint."
     }
   }
 }

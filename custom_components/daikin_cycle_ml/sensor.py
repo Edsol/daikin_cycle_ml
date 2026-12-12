@@ -14,7 +14,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -28,13 +28,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .blueprint_support import automation_attrs
 from .const import (
     DEFAULT_GOOD_DT_K,
     DOMAIN,
     UPDATE_INTERVAL_SECONDS,
 )
 from .const import buh_step_kw_for_model as _buh_step_kw_for_model
+from .control import control_summary
 from .coordinator import DaikinCycleMLConfigEntry, DaikinCycleMLCoordinator, DataSnapshot
+from .engine.alert_texts import resolve_language as _resolve_language
+from .engine.attribute_compat import build_compat_view as _build_compat_view
 from .engine.runtime_source import (
     compressor_starts_today,
     daily_attrs,
@@ -55,16 +59,20 @@ from .engine.thermal import (
     flow_from_attrs as _flow_from_attrs,
 )
 from .engine.thermal import (
+    flow_reversed as _flow_reversed,
+)
+from .engine.thermal import live_temps_from_view as _live_temps_from_view
+from .engine.thermal import (
     rps_from_attrs as _rps_from_attrs,
 )
 from .engine.thermal import (
     safe_float as _safe_float,
 )
-from .engine.alert_texts import resolve_language as _resolve_language
-from .engine.attribute_compat import build_compat_view as _build_compat_view
-from .engine.thermal import live_temps_from_view as _live_temps_from_view
 from .engine.timer_health import is_stale
 from .entity import DaikinCycleMLEntity, async_remove_stale_entities
+from .storage.store import _is_transient_int
+from .engine.cycle_events import SPLIT_GAP_S, continues
+from .const import MAX_CYCLE_DURATION_S
 
 _ALERTS_ATTR_MAX_ITEMS = 10
 _ALERTS_ATTR_BYTE_LIMIT = 14 * 1024  # 14 KB safety margin under HA's 16384
@@ -247,7 +255,10 @@ def _attrs_heat_loss(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, 
             "t_in_mean", "t_out_range", "valid_days", "reconstructed_days", "rejected", "method", "points",
             "ua_night_w_k", "nights", "turnover_c", "pmin")
     out = {k: res.get(k) for k in keys}
-    out["ua_w_k_learning"] = None if res.get("published") else res.get("ua_w_k")
+    # #571: a fit of a few days can come out negative (-43.7 W/K, r2 0.03):
+    # a heat loss is never below zero, so no learning value is shown then
+    ua = res.get("ua_w_k")
+    out["ua_w_k_learning"] = None if res.get("published") or not (isinstance(ua, (int, float)) and ua > 0) else ua
     return out
 
 
@@ -297,8 +308,13 @@ def _attrs_cop_vs_datasheet_pct(
     )
     pct = _ds_pct_space_heating(s)
     ref = getattr(s, "cop_datasheet_ref", None) or {}
+    not_judged = ref.get("not_judged")
     if pct is None:
         band = None
+    elif not_judged and pct < 0:
+        # #569: below the datasheet on an estimate or at low output is shown,
+        # not judged ("power_estimated" / "low_output")
+        band = str(not_judged)
     elif pct >= 0:
         band = "on_spec"
     elif pct >= -20:
@@ -313,6 +329,13 @@ def _attrs_cop_vs_datasheet_pct(
         "cop_datasheet_live": ref.get("cop_datasheet_live"),
         "reference_point": ref.get("reference_point"),
         "reference_distance_k": ref.get("reference_distance_k"),
+        "reference_lwt_c": ref.get("lwt_ref"),
+        "defrost_dip": ref.get("defrost_dip"),
+        "not_judged": not_judged,
+        # #569: no power meter and no COP sensor: the COP's electricity is
+        # ESPAltherma's estimate (stable, also between runs, for the cards)
+        "power_estimated": not (getattr(c, "power_sensor", None)
+                                or getattr(c, "cop_sensor_entity", None)),
         "cop_measured": s.cop,
         "deviation_pct": pct,
         "band": band,
@@ -331,6 +354,7 @@ def _value_thermal_power_live(
         dt_k=_dt_from_attrs(s.attrs),
         rps=_rps_from_attrs(s.attrs),
         mode=s.mode,
+        reversed_flow=_flow_reversed(s.attrs, s.mode),
     )
     return kw
 
@@ -347,6 +371,7 @@ def _attrs_thermal_power_live(
         power_w=power_w, cop=cop, flow_lmin=flow_lmin,
         dt_k=dt_k, rps=rps,
         mode=s.mode,
+        reversed_flow=_flow_reversed(s.attrs, s.mode),
     )
     return {
         "input_power_w": power_w,
@@ -356,7 +381,15 @@ def _attrs_thermal_power_live(
         "input_rps": rps,
         "calculation_source": source,
         **_live_temps(s, c),
+        # #623: the last hour of settled heating (Performance card "at its limit")
+        "lwt_tracking": _lwt_tracking(c),
     }
+
+
+def _lwt_tracking(c: DaikinCycleMLCoordinator) -> dict[str, Any] | None:
+    fn = getattr(c, "lwt_tracking_now", None)
+    out = fn() if callable(fn) else None
+    return out if isinstance(out, dict) else None
 
 
 def _live_temps(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
@@ -375,6 +408,13 @@ def _live_temps(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
         room = _safe_float_text(st.state) if st is not None else None
         if room is not None:
             temps["room_c"] = room
+    # the user's own room setpoint, else the controller's RT setpoint, else
+    # the home profile's reference indoor temperature (#613); the card says
+    # where it comes from and where to set it when there is none
+    from .coordinator import resolve_room_setpoint
+    sp, src = resolve_room_setpoint(hass, getattr(c, "options", None), temps.get("room_setpoint_c"))
+    temps["room_setpoint_c"] = sp
+    temps["room_setpoint_source"] = src
     return temps
 
 
@@ -418,6 +458,15 @@ def _cluster_label(
 # --- attr builders -----------------------------------------------------
 
 def _attrs_cycle_state(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
+    """FEAT-1 configured entities + #574 blueprint support (entity_map,
+    controls, automation; the first two stay out of the recorder)."""
+    out = _attrs_configured(s, c)
+    if out:
+        out.update(automation_attrs(s, c))
+    return out
+
+
+def _attrs_configured(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
     """FEAT-1: expose configured entity_ids for cards/automations.
 
     Values come live from entry.data + entry.options. OptionsFlowWithReload
@@ -541,8 +590,9 @@ def _attrs_today(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]
     cycles = c.store.cycles_today(_now())
     durations = [cy.get("duration_s") for cy in cycles]
     short_runs = c.store.get("short_runs_today", 0)
-    transient = [cy for cy in cycles if cy.get("is_transient")]
-    non_transient = [cy for cy in cycles if not cy.get("is_transient")]
+    # #605: stored flags may be "0"/"1" strings (a "0" is truthy)
+    transient = [cy for cy in cycles if _is_transient_int(cy.get("is_transient"))]
+    non_transient = [cy for cy in cycles if not _is_transient_int(cy.get("is_transient"))]
     avg_dur = _avg(durations)
     avg_off = _avg_off_time(cycles)
     max_dur = _max_or_none(durations)
@@ -771,10 +821,11 @@ def _state_label(state: str, step_c: int, lang: str) -> str:
     from .const import (
         STOOKLIJN_STATE_LABEL_EN,
         STOOKLIJN_STATE_LABEL_FR,
+        STOOKLIJN_STATE_LABEL_IT,
         STOOKLIJN_STATE_LABEL_NL,
     )
     tbl = {
-        'nl': STOOKLIJN_STATE_LABEL_NL, 'fr': STOOKLIJN_STATE_LABEL_FR,
+        'nl': STOOKLIJN_STATE_LABEL_NL, 'fr': STOOKLIJN_STATE_LABEL_FR, 'it': STOOKLIJN_STATE_LABEL_IT,
     }.get(lang, STOOKLIJN_STATE_LABEL_EN)
     tmpl = tbl.get(state) or state
     try:
@@ -806,6 +857,12 @@ def _attrs_stooklijn(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, 
         'huidige_setpoint': data.get('setpoint_lwt'),
         'doel_setpoint': data.get('doel_setpoint'),
         'tracking_error': data.get('tracking_error'),
+        # #623: why the tracking was not judged (collecting, rising, target_raised, held_back)
+        'tracking_hold': data.get('tracking_hold'),
+        # #623: the time frame behind it (settled minutes, mean gap, speed)
+        'tracking_window': data.get('tracking_window'),
+        # #623: the room mean the advice read (None minutes: one live reading)
+        'room_window': data.get('room_window'),
         'comfort_cap': data.get('comfort_cap'),
         "optimale_lwt": data.get("optimale_lwt"),
         "reason": data.get("reason", ""),
@@ -818,6 +875,10 @@ def _attrs_stooklijn(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, 
         "buckets": data.get("buckets") or {},
         "offset_delta_c": data.get("offset_delta_c"),
         "slope_delta": data.get("slope_delta"),
+        # #582: days the room stayed above the comfort maximum, and whether
+        # the flow temperature follows the weather at all
+        "overheating": data.get("overheating"),
+        "curve_flatness": data.get("curve_flatness"),
         # #427: DHW too; the measured data stays (buckets, LWT)
         "suppressed_by": (
             data.get("reason")
@@ -1068,15 +1129,49 @@ def _value_runtime_buh_today_s(
     )))
 
 
+def _starts_today(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> list[tuple[float, str]]:
+    """#605: compressor starts of today as (start_ts, mode).
+
+    A record that continues a run (heating <-> DHW split, restart) is not a
+    start and a pump-only transient pulse is not a compressor run; the open
+    run is a start as soon as it began, not only once it closes (prod-1 at
+    09:06: the 03:02 DHW split counted, the 05:45 heating start did not).
+    """
+    try:
+        cycles = sorted(c.store.cycles_today(_now()) or [], key=lambda cy: float(cy.get("start_ts") or 0.0))
+    except Exception:
+        cycles = []
+    # #605: after a restart the rows come from the database without the
+    # continued flag: a split / cap segment is found by its gap to the
+    # record before it (for the first one of the day: yesterday's last)
+    prev: Mapping[str, Any] | None = None
+    if cycles:
+        first = float(cycles[0].get("start_ts") or 0.0)
+        ends = [cy for cy in c.store.cycles() if isinstance(cy, Mapping)
+                and isinstance(cy.get("end_ts"), (int, float)) and float(cy["end_ts"]) <= first + SPLIT_GAP_S
+                and float(cy.get("start_ts") or 0.0) < first]
+        prev = max(ends, key=lambda cy: float(cy["end_ts"])) if ends else None
+    out: list[tuple[float, str]] = []
+    for cy in cycles:
+        if not _is_transient_int(cy.get("is_transient")) and not continues(
+                cy, prev, cap_s=MAX_CYCLE_DURATION_S):
+            out.append((float(cy.get("start_ts") or 0.0), str(cy.get("mode") or "unknown")))
+        prev = cy
+    start = float(getattr(s, "cycle_start_ts", 0.0) or 0.0)
+    det = getattr(c, "detector", None)
+    if (getattr(s, "state", None) == "running" and start > 0
+            and getattr(det, "_continued", False) is not True
+            and time.strftime("%Y-%m-%d", time.localtime(start))
+            == time.strftime("%Y-%m-%d", time.localtime(_now()))):
+        out.append((start, str(getattr(s, "mode", None) or "unknown")))
+    return out
+
+
 def _value_compressor_starts_today(
     s: DataSnapshot, c: DaikinCycleMLCoordinator
 ) -> int:
     attrs = _today_attrs(s, c)
-    try:
-        cycles = c.store.cycles_today(_now())
-        computed = len(cycles) if cycles else 0
-    except Exception:
-        computed = 0
+    computed = len(_starts_today(s, c))
     value, _src = compressor_starts_today(attrs, computed)
     return value
 
@@ -1252,8 +1347,19 @@ def _attrs_runtime_buh_today_s(
         "step1_s": int(s1),
         "step2_s": int(s2),
         "step_split_source": "computed",
+        **_buh_defrost_split(_snap, entity_total, computed_total),
         **_buh_energy(c, _snap, s1, s2),
     }
+
+
+def _buh_defrost_split(snap: dict[str, Any], total: int, computed: int) -> dict[str, Any]:
+    """BUH time during a defrost or its recovery (the unit protects the water)
+    and the rest: only the rest says something about the curve or settings.
+    The measured share scales the native total when the two differ."""
+    d = float(snap.get("buh_defrost_s", 0.0) or 0.0)
+    share = min(1.0, d / computed) if computed > 0 else 0.0
+    in_defrost = int(round(total * share))
+    return {"defrost_s": in_defrost, "outside_defrost_s": max(0, total - in_defrost)}
 
 
 def _buh_energy(
@@ -1274,21 +1380,14 @@ def _attrs_compressor_starts_today(
     """v1.22.8: source-honest attrs. Entity state may be native; per-mode/
     last-hour splits remain computed because firmware exposes no split."""
     attrs = _today_attrs(s, c)
-    try:
-        cycles = c.store.cycles_today(_now())
-    except Exception:
-        cycles = []
+    starts = _starts_today(s, c)
     per_mode: dict[str, int] = {"heating": 0, "dhw": 0, "cooling": 0}
-    for cy in cycles:
-        mode = cy.get("mode") or "unknown"
+    for _ts, mode in starts:
         if mode in per_mode:
             per_mode[mode] += 1
     hour_ago = _now() - 3600.0
-    recent = sum(
-        1 for cy in cycles
-        if float(cy.get("start_ts") or 0.0) >= hour_ago
-    )
-    computed_count = len(cycles)
+    recent = sum(1 for ts, _m in starts if ts >= hour_ago)
+    computed_count = len(starts)
     native_count = read_native_compressor_starts(attrs)
     return {
         "native_daily": _native_daily(s, c),  # #466
@@ -1432,7 +1531,25 @@ def _attrs_electrical_power_estimated(
     }
 
 
+def _value_control(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> str | None:
+    """#574: who controls the heat pump (manual / blueprint / external / mixed)."""
+    return control_summary(c).get("state")
+
+
+def _attrs_control(s: DataSnapshot, c: DaikinCycleMLCoordinator) -> dict[str, Any]:
+    out = dict(control_summary(c))
+    out.pop("state", None)
+    return out
+
+
 SENSOR_DEFS: list[dict[str, Any]] = [
+    {
+        "key": "control", "name": "Control",
+        "device_class": SensorDeviceClass.ENUM,
+        "options": ["manual", "blueprint", "external", "mixed"],
+        "value_fn": _value_control,
+        "attr_fn": _attrs_control,
+    },
     {
         "key": "thermal_power_live", "name": "Thermal power live",
         "state_class": SensorStateClass.MEASUREMENT,
@@ -1737,6 +1854,22 @@ SENSOR_DEFS: list[dict[str, Any]] = [
         "attr_fn": lambda s, c: dict((getattr(c, "heat_loss", None) or {}).get("specific") or {}),
     },
     {
+        # #547 A PR 2: today's expected electricity; progress so far, tomorrow
+        "key": "heat_forecast", "name": "Heat forecast",
+        "state_class": SensorStateClass.MEASUREMENT,  # a forecast, not a meter
+        "unit": "kWh",
+        "value_fn": lambda s, c: (getattr(c, "heat_forecast", None) or {}).get("state"),
+        "attr_fn": lambda s, c: {k: v for k, v in (getattr(c, "heat_forecast", None) or {}).items() if k != "state"},
+    },
+    {
+        # #596: forecast-aware trim advice (opt-in, shadow mode)
+        "key": "recommended_lwt_trim", "name": "Recommended LWT trim",
+        "state_class": SensorStateClass.MEASUREMENT,
+        "unit": "K",
+        "value_fn": lambda s, c: (getattr(c, "lwt_trim_advice", None) or {}).get("state"),
+        "attr_fn": lambda s, c: {k: v for k, v in (getattr(c, "lwt_trim_advice", None) or {}).items() if k != "state"},
+    },
+    {
         # #495: heating kWh per degree day, last 7 complete days
         "key": "heat_per_degree_day", "name": "Heat per degree day",
         "state_class": SensorStateClass.MEASUREMENT,
@@ -2004,7 +2137,10 @@ async def async_setup_entry(
 LARGE_ATTR_SENSORS = frozenset({
     "daily_summary_recent", "cop_curve_recent", "alerts_today",
     "hp_specs", "heating_curve_advice",
+    "cycle_state",                                   # #574: entity_map, controls
+    "control",                                       # #574: controllers, changes
     "building_heat_loss",                            # #495: points per day
+    "heat_forecast",                                 # #547: hourly rows of today
 })
 
 
@@ -2017,6 +2153,10 @@ class DaikinCycleMLLargeSensor(DaikinCycleMLSensor):
         "alerts", "by_type",                         # alerts_today
         "datasheet_sources",                         # hp_specs
         "buckets",                                   # heating_curve_advice
+        "hourly",                                    # heat_forecast
+        "entity_map", "controls",                    # cycle_state (#574)
+        "controllers", "changes", "controlled_entities",  # control (#574)
+        "tuned", "blueprint_catalog",                # control (#625)
     })
 
 

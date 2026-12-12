@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 import datetime as _dt
 import json
 import logging
@@ -35,6 +37,12 @@ PENDING_COP_SAMPLES_MAX = 240
 VACUUM_MIN_FREE_RATIO = 0.20
 
 
+def _next_day_start(day_start: float) -> float:
+    """#570: local midnight after ``day_start``: 23, 24 or 25 h later."""
+    nxt = _dt.date.fromtimestamp(day_start + 36 * 3600)
+    return time.mktime((nxt.year, nxt.month, nxt.day, 0, 0, 0, 0, 0, -1))
+
+
 def _open_cycle_row(
     open_cycle: dict[str, Any] | None,
     day_start: float,
@@ -50,7 +58,7 @@ def _open_cycle_row(
     mode = str(open_cycle.get("mode") or "unknown")
     if modes and mode not in modes:
         return None
-    if not (float(st) < day_start + 86400.0
+    if not (float(st) < _next_day_start(day_start)
             and cap_ts > max(float(st), day_start)):
         return None
     return {
@@ -1309,9 +1317,13 @@ class CycleDB:
             "UPDATE cycles SET "
             f"buh_used = (SELECT MAX(COALESCE(buh_used, 0)) FROM cycles WHERE id IN ({ph})), "
             f"defrost_used = (SELECT MAX(COALESCE(defrost_used, 0)) FROM cycles WHERE id IN ({ph})), "
+            # #571: and their BUH / defrost seconds (#421), else the run said
+            # "BUH used, 0 min" (SUM stays NULL when no half was timed)
+            f"buh_s = (SELECT SUM(buh_s) FROM cycles WHERE id IN ({ph})), "
+            f"defrost_s = (SELECT SUM(defrost_s) FROM cycles WHERE id IN ({ph})), "
             f"dT_max = COALESCE((SELECT MAX(dT_max) FROM cycles WHERE id IN ({ph})), dT_max) "
             "WHERE id = ?",
-            (*ids, *ids, *ids, keeper_id),
+            (*ids, *ids, *ids, *ids, *ids, keeper_id),
         )
         deleted = 0
         for did in delete_ids:
@@ -1323,6 +1335,14 @@ class CycleDB:
             )
             deleted += 1
         return deleted
+
+    async def async_set_cycle_quality(self, cycle_id: int, score: int) -> None:
+        """#648: store a merged run's new quality score."""
+        conn = self._require()
+        await conn.execute(
+            "UPDATE cycles SET quality_score = ? WHERE id = ?", (int(score), int(cycle_id)),
+        )
+        await conn.commit()
 
     async def async_get_dhw_cycle_count(self) -> int:
         conn = self._require()
@@ -2383,7 +2403,19 @@ class CycleDB:
         samples. Every row whose count or mean differs from its unflagged
         samples is rebuilt; a row without samples is deleted.
         """
-        marker = await self.async_get_model_state("data_migration_v31_completed")
+        return await self._repair_cop_hourly("data_migration_v31_completed", "v31")
+
+    async def async_migrate_to_v35(self) -> dict[str, Any]:
+        """#605: rebuild the hours the roll-up cut at its window edge.
+
+        The roll-up window started mid-hour, so the hour turning 30 days
+        old was re-rolled from its newest samples only. Same repair as
+        v31: every hour whose count or mean differs from its samples."""
+        return await self._repair_cop_hourly("data_migration_v35_completed", "v35")
+
+    async def _repair_cop_hourly(self, marker_key: str, tag: str) -> dict[str, Any]:
+        """Rebuild cop_hourly rows that differ from their samples, once."""
+        marker = await self.async_get_model_state(marker_key)
         if isinstance(marker, dict) and marker.get("completed"):
             return {"skipped": 1}
         await self.async_ensure_cop_samples_table()
@@ -2392,7 +2424,9 @@ class CycleDB:
         async with conn.execute(
             "SELECT CAST(ts / 3600 AS INTEGER), COALESCE(mode, 'unknown'), "
             "COUNT(*), AVG(cop) FROM cop_samples "
-            "WHERE COALESCE(is_transition_artifact, 0) = 0 GROUP BY 1, 2"
+            "WHERE COALESCE(is_transition_artifact, 0) = 0 "
+            # same pure-HP filter as the roll-up (#443)
+            "AND COALESCE(boiler_active, 0) = 0 GROUP BY 1, 2"
         ) as cur:
             actual = {(int(r[0]), r[1]): (int(r[2]), float(r[3]))
                       for r in await cur.fetchall()}
@@ -2425,8 +2459,8 @@ class CycleDB:
         await conn.commit()
         stats = {"hours_rebuilt": len(hours), "rows_deleted": len(orphans),
                  "completed": True}
-        await self.async_set_model_state("data_migration_v31_completed", stats)
-        _LOGGER.info("v31 migration: %s", stats)
+        await self.async_set_model_state(marker_key, stats)
+        _LOGGER.info("%s migration: %s", tag, stats)
         return stats
 
     async def async_migrate_to_v32(self) -> dict[str, Any]:
@@ -2746,8 +2780,12 @@ class CycleDB:
                 vals = [x for x in (s1, s2) if isinstance(x, (int, float))]
                 buh_s = max(vals) if vals else 0.0
             dfr = v.get("defrost_count")
+            bd = v.get("buh_defrost_s")
             out[day] = {
                 "buh_min": round(float(buh_s) / 60.0, 1),
+                # BUH during a defrost and its recovery (absent before it was kept)
+                "buh_defrost_min": round(min(float(bd), float(buh_s)) / 60.0, 1)
+                if isinstance(bd, (int, float)) else 0.0,
                 "defrost_events": int(dfr) if isinstance(dfr, (int, float)) else 0,
             }
         return out
@@ -2833,7 +2871,7 @@ class CycleDB:
             start_ts = time.mktime(time.strptime(day, "%Y-%m-%d"))
         except (ValueError, TypeError):
             return 0
-        end_ts = start_ts + 86400.0
+        end_ts = _next_day_start(start_ts)   # #570: a DST day is 23 or 25 h
         # v1.19.7 #260: overlap query — include cycles whose active
         # window intersects [start_ts, end_ts). Pre-fix used `end_ts
         # within day`, attributing cross-midnight cycles fully to the
@@ -3258,7 +3296,45 @@ class CycleDB:
                 d["dt_max_avg"] = None
                 d["rps_avg"] = None
             out.append(d)
+        await self._carry_run_quality(conn, out)
         return out
+
+    async def _carry_run_quality(self, conn: Any, rows: list[dict[str, Any]]) -> None:
+        """#648: ``quality_run`` on a day no cycle started but a run covered.
+
+        The score belongs to the day the run started (R709); a run of
+        several days left the days after it without a score. The run with
+        the most time on the day gives its score (closed runs only).
+        """
+        todo = [d for d in rows if not d.get("cycles") and d.get("runs")]
+        for d in rows:
+            d["quality_run"] = None
+        if not todo:
+            return
+        bounds: dict[int, tuple[float, float]] = {}
+        for d in todo:
+            start = time.mktime(time.strptime(str(d["day"]), "%Y-%m-%d"))
+            bounds[id(d)] = (start, _next_day_start(start))
+        lo = min(b[0] for b in bounds.values())
+        hi = max(b[1] for b in bounds.values())
+        async with conn.execute(
+            "SELECT start_ts, end_ts, mode, quality_score FROM cycles "
+            "WHERE end_ts IS NOT NULL AND start_ts < ? AND end_ts > ? "
+            "AND COALESCE(is_transient, 0) = 0 AND quality_score IS NOT NULL",
+            (hi, lo),
+        ) as cur:
+            runs = [tuple(r) for r in await cur.fetchall()]
+        for d in todo:
+            d_start, d_end = bounds[id(d)]
+            best: tuple[float, Any] | None = None
+            for r_start, r_end, r_mode, score in runs:
+                if (r_mode or "unknown") != (d.get("mode") or "unknown"):
+                    continue
+                ov = min(float(r_end), d_end) - max(float(r_start), d_start)
+                if ov > 0 and (best is None or ov > best[0]):
+                    best = (ov, score)
+            if best is not None:
+                d["quality_run"] = int(best[1])
 
     async def async_update_cycle_cluster(  # pragma: no cover
         self, cycle_id: int, cluster_id: int
@@ -3540,7 +3616,10 @@ class CycleDB:
         await self.async_create_cop_hourly_v14()
         conn = self._require()
         now = time.time()
-        cutoff = now - float(window_hours) * 3600.0
+        # #605: start at a whole hour. A cutoff inside the oldest hour
+        # re-rolled that hour from its newest samples only (prod-1: 68 of
+        # 1348 hours lost up to 7 of 12 samples when they turned 30 days).
+        cutoff = float(int((now - float(window_hours) * 3600.0) // 3600) * 3600)
 
         # Issue #218 (Block B): aggregate only pure-HP samples.
         # Co-fire samples are excluded to keep cop_hourly representative
@@ -3986,3 +4065,48 @@ class CycleDB:
             return int(row[0]) if row else 0
         except Exception:
             return 0
+
+
+# #605: which database call held the connection. prod-1 waited 26-30 s
+# in a tick (13 late saves in 9 h) and the diagnostics named only the
+# waiters. Every CycleDB coroutine is timed; a call that took at least
+# SLOW_DB_OP_S is kept with the calls that were already running when it
+# started ("busy_at_start" 0 = it found the connection free: the holder,
+# not a waiter).
+SLOW_DB_OP_S = 2.0
+SLOW_DB_OPS_KEPT = 12
+
+
+def _timed(name: str, fn: Any) -> Any:
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(self: CycleDB, *args: Any, **kwargs: Any) -> Any:
+        inflight: list[str] = self.__dict__.setdefault("_inflight", [])
+        busy = list(inflight)
+        inflight.append(name)
+        t0 = time.monotonic()
+        try:
+            return await fn(self, *args, **kwargs)
+        finally:
+            dur = time.monotonic() - t0
+            with contextlib.suppress(ValueError):
+                inflight.remove(name)
+            if dur >= SLOW_DB_OP_S:
+                slow: deque[dict[str, Any]] = self.__dict__.setdefault(
+                    "_slow_ops", deque(maxlen=SLOW_DB_OPS_KEPT))
+                slow.append({"op": name, "ts": round(time.time() - dur, 1),
+                             "duration_s": round(dur, 2), "busy_at_start": busy[:5]})
+
+    return wrapper
+
+
+def _slow_ops(self: CycleDB) -> list[dict[str, Any]]:
+    """#605: the slowest recent calls, oldest first."""
+    return list(self.__dict__.get("_slow_ops", ()))
+
+
+for _name, _fn in list(vars(CycleDB).items()):
+    if _name.startswith("async_") and inspect.iscoroutinefunction(_fn):
+        setattr(CycleDB, _name, _timed(_name, _fn))
+CycleDB.slow_ops = property(_slow_ops)  # type: ignore[attr-defined]

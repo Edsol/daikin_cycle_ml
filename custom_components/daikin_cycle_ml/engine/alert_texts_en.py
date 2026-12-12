@@ -11,7 +11,7 @@ WORDS = {"see": "See:", "or": " · or ", "test": "TEST"}
 
 CARDS = {"eff": "Efficiency card", "daily": "Daily summary card"}
 TABS = {
-    "eff": {"live": "Live", "today": "Today", "eff": "Efficiency", "curve": "Curve", "advice": "Advice"},
+    "eff": {"live": "Live", "today": "Today", "eff": "Efficiency", "curve": "Curve", "advice": "Advice", "control": "Control"},
     "daily": {"today": "Today", "overview": "Overview", "quality": "Quality", "cycles": "Cycles",
               "duration": "Duration", "events": "Events"},
 }
@@ -135,6 +135,19 @@ ALERTS = {
         "what_plain": "Today's electricity use is far above your usual day.",
         "todo": "Often a cold day, a higher room temperature setting, extra hot water or the backup heater. If none of these applies, look at today's graphs.",
     },
+    "blueprint_manual_change": {
+        "title": "Changed by hand while a blueprint controls it",
+        "what": "{entity} was changed by hand ({old} → {new}) while the automation {automation} controls it.",
+        "what_plain": "A setting that a blueprint controls was changed by hand.",
+        "todo": "The blueprint may undo it at its next step, and its verdict is no longer reliable. Change the blueprint's settings instead (Settings > Automations), or turn the automation off while you control the heat pump yourself.",
+    },
+    "blueprint_hunting": {
+        "title": "Blueprint keeps reversing itself",
+        "what": "The automation {automation} keeps reversing its own changes ({count} times in the last one to two days).",
+        "what_plain": "A blueprint keeps reversing its own changes.",
+        "todo": "The room needs more time to respond than the blueprint gives it. Increase its cooldown or minimum on / off time, or widen its deadband or hysteresis; the suggested values are on the control sensor.",
+        "todo_tuned": "Daikin Cycle ML widened the settings it suggests for this automation: {tuned}. With \"Use the house settings\" on, the blueprint uses them from its next run; otherwise press Sync in the Efficiency card → Control.",
+    },
 }
 
 # Titles of the two messages built outside build_rich_alert
@@ -148,3 +161,6 @@ KMEANS_REASONS = {
     "no_db": "The integration's database is not loaded. Restart Home Assistant.",
     None: "The weekly learning did not run. Restart Home Assistant.",
 }
+
+# #625: names of the settings a hunting blueprint gets wider
+TUNED_NAMES = {'cooldown_h': ('cooldown', 'h'), 'deadband_k': ('deadband', 'K'), 'hysteresis_k': ('hysteresis', 'K'), 'min_on_min': ('minimum on time', 'min'), 'min_off_min': ('minimum off time', 'min'), 'guard_hysteresis_k': ('hysteresis', 'K'), 'guard_min_hold_min': ('minimum hold', 'min')}

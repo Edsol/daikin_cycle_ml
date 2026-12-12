@@ -4,7 +4,7 @@ Two kinds of cards show what Daikin Cycle ML measures.
 
 | | Native cards | YAML cards |
 |---|---|---|
-| Install | Nothing: served by the integration | Three HACS frontend cards, then paste the YAML |
+| Install | Nothing: served by the integration | Three frontend cards from the Marketplace, then paste the YAML |
 | Updates | With every release | Re-paste the YAML after an update |
 | Settings | Visual editor | `variables:` in the YAML |
 | Languages | English, Dutch, French | English, Dutch, French |
@@ -21,7 +21,7 @@ dashboards and for the few things only they show.
 
 | Daily summary | Efficiency | Performance | Reports | Building |
 |---|---|---|---|---|
-| [<img src="cards/daikin-daily-summary-card/showcase.gif" width="200" alt="Daily summary card">](cards/daikin-daily-summary-card/README.md) | [<img src="cards/daikin-efficiency-card/preview.png" width="200" alt="Efficiency card">](cards/daikin-efficiency-card/README.md) | [<img src="cards/daikin-performance-card/preview.png" width="200" alt="Performance card">](cards/daikin-performance-card/README.md) | [<img src="cards/daikin-reports-card/preview.png" width="200" alt="Reports card">](cards/daikin-reports-card/README.md) | [<img src="cards/daikin-building-card/preview.png" width="200" alt="Building card">](cards/daikin-building-card/README.md) |
+| [<img src="cards/daikin-daily-summary-card/showcase.gif" width="200" alt="Daily summary card">](cards/daikin-daily-summary-card/README.md) | [<img src="cards/daikin-efficiency-card/tabs.gif" width="200" alt="Efficiency card">](cards/daikin-efficiency-card/README.md) | [<img src="cards/daikin-performance-card/preview.png" width="200" alt="Performance card">](cards/daikin-performance-card/README.md) | [<img src="cards/daikin-reports-card/tabs.gif" width="200" alt="Reports card">](cards/daikin-reports-card/README.md) | [<img src="cards/daikin-building-card/tabs.gif" width="200" alt="Building card">](cards/daikin-building-card/README.md) |
 | `custom:daikin-daily-summary-card` | `custom:daikin-efficiency-card` | `custom:daikin-performance-card` | `custom:daikin-reports-card` | `custom:daikin-building-card` |
 | Today's run, cycles, quality, COP, backup heater, defrosts and alerts; 7 / 15 / 30-day tabs; tap a day for details | Live COP, water temperatures, compressor, flow and ΔT; COP per hour and against the datasheet; SPF; heating curve and advice; every graph says good / watch / act | Heat output, compressor speed and power against your model's limits at today's conditions; your model profile | Week, month, year and heating-season reports per mode, compared with the previous period or last year at the same weather; a verdict per metric | Heat loss of the house, peak load, W/m², degree days and the home profile |
 | [Documentation](cards/daikin-daily-summary-card/README.md) · [Changelog](cards/daikin-daily-summary-card/CHANGELOG.md) | [Documentation](cards/daikin-efficiency-card/README.md) · [Changelog](cards/daikin-efficiency-card/CHANGELOG.md) | [Documentation](cards/daikin-performance-card/README.md) · [Changelog](cards/daikin-performance-card/CHANGELOG.md) | [Documentation](cards/daikin-reports-card/README.md) · [Changelog](cards/daikin-reports-card/CHANGELOG.md) | [Documentation](cards/daikin-building-card/README.md) · [Changelog](cards/daikin-building-card/CHANGELOG.md) |
@@ -33,7 +33,10 @@ All five:
   mode included;
 - find their entities in any language and after renames;
 - show one heat pump: choose it in the editor when you have several;
-- end with **Diagnostics for a bug report** (**Download** / **Copy**).
+- have a **Setup** tab (#588): versions, the inputs the card needs and
+  what is missing (room sensor, weather forecast, ...), the rules it judges
+  by, its own settings (saved by an administrator), links to the docs, a
+  prefilled bug report and the diagnostics (**Download** / **Copy**).
 
 ### Add a native card
 
@@ -83,10 +86,10 @@ type: custom:daikin-efficiency-card
 | Symptom | Check |
 |---|---|
 | Native card not in the card picker, or an old version | Update and restart Home Assistant, then refresh the browser once |
-| Native card: `Custom element doesn't exist: daikin-efficiency-card` (or another `daikin-*-card`) | The integration serves these cards itself, once it is set up: Settings → Devices & services must list Daikin Cycle ML (not only installed in HACS). Then restart Home Assistant and refresh; in the Companion App: Settings → Companion App → Troubleshooting → Reset frontend cache. No other custom card is needed |
+| Native card: `Custom element doesn't exist: daikin-efficiency-card` (or another `daikin-*-card`) | The integration serves these cards itself, once it is set up: Settings → Devices & services must list Daikin Cycle ML (not only downloaded from the Marketplace). Then restart Home Assistant and refresh; in the Companion App: Settings → Companion App → Troubleshooting → Reset frontend cache. No other custom card is needed |
 | Native card says "entities not found" | Integration loaded? With several heat pumps, choose one in the editor |
 | Efficiency graphs empty | Normal for the first hours; keep `thermal_power_live` and the binary sensors in the recorder |
-| YAML card shows as text or `Custom element doesn't exist` | Install the three HACS frontend cards, restart, refresh ([YAML card guide](cards/README.md)) |
+| YAML card shows as text or `Custom element doesn't exist` | Install the three frontend cards from the Marketplace, restart, refresh ([YAML card guide](cards/README.md)) |
 | YAML card outdated after an update | Re-paste the YAML from its folder |
 
 More: [Troubleshooting §9](../docs/TROUBLESHOOTING.md#9-cards).

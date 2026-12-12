@@ -11,9 +11,11 @@ import datetime as dt
 from collections.abc import Mapping
 from typing import Any
 
+from ..engine import day_expect as de
 from ..engine import heat_loss as hl
 from ..engine import period_reports as pr
 from . import reports as store
+from .report_builder import capacity_k
 
 WINDOWS = (("week", 7), ("month", 30))
 
@@ -99,20 +101,23 @@ def today_dd(today: str, mean: float | None, tmin: float | None, tmax: float | N
 HEAT_LOSS_DAYS = 120
 
 
-async def heat_loss(conn: Any, today: str, days: int = HEAT_LOSS_DAYS) -> dict[str, Any]:
-    """#495 PR 4: the UA fit over the "all" day rows of the last ``days`` days."""
+async def heat_loss(conn: Any, today: str, days: int = HEAT_LOSS_DAYS,
+                    comfort_max_c: float | None = None) -> dict[str, Any]:
+    """#495 PR 4: the UA fit over the "all" day rows of the last ``days`` days.
+    ``comfort_max_c`` (#582): days above it are reported as ``overheating``."""
     t = dt.date.fromisoformat(today)
     first = (t - dt.timedelta(days=days)).isoformat()
     last = (t - dt.timedelta(days=1)).isoformat()
     rows = await store.fetch_days(conn, first, last, mode=pr.ALL)
-    run: dict[str, dict[str, Any]] = {"dhw": {}, "heating": {}}
-    for mode, by_day in run.items():
-        by_day.update({r["day"]: r["data"].get("runtime_s") for r in await store.fetch_days(conn, first, last, mode=mode)})
-    res = hl.fit(((t - dt.date.fromisoformat(r["day"])).days,
-                  {**r["data"], "day": r["day"], "dhw_runtime_s": run["dhw"].get(r["day"]),
-                   "heat_runtime_s": run["heating"].get(r["day"])}) for r in rows)
+    modes: dict[str, dict[str, Any]] = {}
+    for mode in ("dhw", "heating"):
+        for r in await store.fetch_days(conn, first, last, mode=mode):
+            modes.setdefault(r["day"], {})[mode] = r
+    res = hl.fit([((t - dt.date.fromisoformat(r["day"])).days, de.fit_row(r["day"], r["data"], modes.get(r["day"], {})))
+                  for r in rows], await capacity_k(conn))
     # the steady-night median as a cross-check, with the fit's internal gains
     res.update(hl.night_ua((r["data"] for r in rows), res.get("gains_w")))
+    res["overheating"] = hl.overheating(({"day": r["day"], **r["data"]} for r in rows), comfort_max_c, today)
     return res
 
 

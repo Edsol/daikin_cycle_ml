@@ -51,8 +51,10 @@ container at /workspace/daikin_cycle_ml/DEEPSEEK.md if present.
   discarding (TE VERIFIEREN whether anything is missing from main).
 - Retired: run.py — never reference
 - Ruleset protect-main: id 24465625 — required-context count TE VERIFIEREN
-- CI workflows (.github/workflows, 8): ruff, hassfest, hacs, mypy, pylint,
-  coverage, markdown, model-compat. Plus CodeQL (dynamic, "Push on main").
+- CI workflows (.github/workflows, 4 since #575): ci.yml (jobs ruff, build
+  = pylint, mypy, coverage with xdist, guard = markdown; per-job change
+  filter, PR-only, weekly + dispatch on main), hassfest, hacs, model-compat
+  (weekly). No push-on-main runs. Plus CodeQL (default setup).
 - Model compat: v1 definitions pinned to ESPAltherma beta 3548ea2 (#430,
   was b613d10 since #393; docs/MODEL_ATTRIBUTES.json). v2 catalog names pinned to beta 3548ea2
   (#413, docs/ESPALTHERMA_V2_CATALOG.json, tools/parse_espaltherma_catalog.py);
@@ -629,7 +631,7 @@ Release PR = version bump only, ONE commit, nothing else in it.
    the chat (R385). Optionally a Tweakers post (Dutch, UBB) in the same
    reply.
 7. Comment on and close the issues in the release; reporters get update
-   instructions (HACS update, restart, re-paste cards, model check).
+   instructions (Marketplace update, restart, re-paste cards, model check).
 
 ## Known limitations (v0.2 — historical)
 
@@ -860,6 +862,19 @@ dropped). All work is now pushed to origin after each batch to prevent recurrenc
   end-user language about the benefits for the heat pump and the request
   to re-paste cards; galleries of all card screenshots in releases;
   image filenames never change.
+
+### Note (2026-12-06): HACS is now the Marketplace
+
+- Home Assistant 2026.11 built HACS in as Settings -> Marketplace. Write
+  "Marketplace" in docs, release notes and replies; name HACS only for
+  Home Assistant before 2026.11. README button: marketplace_repository.
+  The catalog is still the hacs/default repository and the validation
+  action is still hacs/action. tests/test_marketplace_compliance.py
+  guards the wording.
+- Contributors blog moved to contributors.home-assistant.io/blog.
+  Checked through 2026-12-03: categories set; connectivity left out
+  (calculated integration); DeviceInfo by keyword; step_id on every
+  form; no removed frontend list components; brand/ icons present.
 
 ### v90.0 addendum (2026-11-21)
 

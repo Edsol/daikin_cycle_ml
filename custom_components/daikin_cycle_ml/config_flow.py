@@ -46,7 +46,6 @@ else:
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType
 
 from .const import (
     BUILD_PERIODS,
@@ -57,6 +56,9 @@ from .const import (
     CONF_HEATING_SYSTEM,
     CONF_HOME_TYPE,
     CONF_OUTDOOR_SENSOR,
+    CONF_WEATHER_ENTITY,
+    CONF_LWT_TRIM_FORECAST,
+    LWT_TRIM_FORECAST_MODES,
     CONF_ROOM_SOURCE,
     CONF_REF_INDOOR_C,
     CONF_SCREED_CM,
@@ -113,6 +115,7 @@ from .const import (
     DOMAIN,
     LANG_EN,
     LANG_FR,
+    LANG_IT,
     LANG_NL,
     MODEL_BASISPROFIEL,
     MODEL_CHOICES,
@@ -221,6 +224,7 @@ def _build_model_selector(
 _ENTITY_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="sensor")
 )
+_WEATHER_SELECTOR = selector.EntitySelector(selector.EntitySelectorConfig(domain="weather"))  # #547
 
 # #508: degree-day scheme of the period reports ("auto" = the HA country)
 _DEGREE_DAY_SELECTOR = selector.SelectSelector(
@@ -272,7 +276,7 @@ def _num(
 
 
 def _build_language_selector() -> selector.SelectSelector:
-    """Dropdown: Home Assistant language (default), English, Dutch, French."""
+    """Dropdown: Home Assistant language (default), English, Dutch, French, Italian."""
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=[
@@ -280,6 +284,7 @@ def _build_language_selector() -> selector.SelectSelector:
                 selector.SelectOptionDict(value=LANG_EN, label="English"),
                 selector.SelectOptionDict(value=LANG_NL, label="Nederlands"),
                 selector.SelectOptionDict(value=LANG_FR, label="Français"),
+                selector.SelectOptionDict(value=LANG_IT, label="Italiano"),
             ],
             mode=selector.SelectSelectorMode.DROPDOWN,
         )
@@ -414,12 +419,14 @@ def entry_title(data: Mapping[str, Any], *, raw_model: bool = False) -> str:
     return f"{NAME} - {model if raw_model else model_display(model)} ({source})"
 
 
-def _title_update(entry: ConfigEntry, new_data: Mapping[str, Any]) -> str | UndefinedType:
+def _title_update(entry: ConfigEntry, new_data: Mapping[str, Any]) -> str | None:
     """#522: a reconfigure that changes the model or source renames the entry,
-    unless the user gave it a name of their own."""
+    unless the user gave it a name of their own (None: keep the title).
+    HA 2026.12 deprecates the UNDEFINED sentinel and its replacement does not
+    exist before 2026.12: the flow passes ``title`` only when renaming."""
     old = dict(entry.data or {})
     if entry.title not in (entry_title(old), entry_title(old, raw_model=True)):
-        return UNDEFINED
+        return None
     return entry_title({**old, **new_data})
 
 
@@ -427,6 +434,13 @@ class DaikinCycleMLConfigFlow(ConfigFlow, domain=DOMAIN):
     """8-step config wizard. Supports fresh setup + full reconfigure."""
 
     VERSION = 1
+
+    def _update_and_abort(self, entry: ConfigEntry, *, title: str | None, **kwargs: Any) -> ConfigFlowResult:
+        """async_update_and_abort with a title only when the entry is renamed:
+        HA 2026.12 deprecates passing its UNDEFINED sentinel."""
+        if title is None:
+            return self.async_update_and_abort(entry, **kwargs)
+        return self.async_update_and_abort(entry, title=title, **kwargs)
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
@@ -1081,6 +1095,12 @@ class DaikinCycleMLConfigFlow(ConfigFlow, domain=DOMAIN):
             ): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             ),
+            vol.Optional(
+                "room_setpoint_entity",
+                description={"suggested_value": self._options.get("room_setpoint_entity")},
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=["climate", "input_number", "number", "sensor"])
+            ),
             vol.Required(
                 "fallback_power_threshold_w",
                 default=self._options.get(
@@ -1229,7 +1249,7 @@ class DaikinCycleMLConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_finalize(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             if self._reconfigure_entry is not None:
-                return self.async_update_and_abort(
+                return self._update_and_abort(
                     self._reconfigure_entry,
                     data_updates=self._data,
                     title=_title_update(self._reconfigure_entry, self._data),
@@ -1288,7 +1308,7 @@ class DaikinCycleMLConfigFlow(ConfigFlow, domain=DOMAIN):
                 merged.setdefault(
                     CONF_INDIVIDUAL_PREFIX, DEFAULT_INDIVIDUAL_PREFIX
                 )
-            return self.async_update_and_abort(
+            return self._update_and_abort(
                 entry,
                 data_updates=merged,
                 title=_title_update(entry, merged),
@@ -1331,7 +1351,7 @@ class DaikinCycleMLConfigFlow(ConfigFlow, domain=DOMAIN):
                         _reason = "reconfigure_hybrid_change"
                     else:
                         _reason = "reconfigure_successful"
-                    return self.async_update_and_abort(
+                    return self._update_and_abort(
                         entry,
                         data_updates=dict(user_input),
                         title=_title_update(entry, {**_entry_data, **user_input}),
@@ -1557,6 +1577,12 @@ class DaikinCycleMLOptionsFlow(_OPTIONS_FLOW_BASE):
                     description={"suggested_value": c.get("indoor_temp_sensor") or _p1.room_entity(d)},
                 ): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
+                ),
+                vol.Optional(
+                    "room_setpoint_entity",
+                    description={"suggested_value": c.get("room_setpoint_entity")},
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["climate", "input_number", "number", "sensor"])
                 ),
             })),
             vol.Required("detection"): section(vol.Schema({
@@ -2020,6 +2046,10 @@ class DaikinCycleMLOptionsFlow(_OPTIONS_FLOW_BASE):
                 _ENTITY_SELECTOR,
             vol.Required(CONF_ROOM_SOURCE, default=c.get(CONF_ROOM_SOURCE, "auto")):
                 _profile_select(ROOM_SOURCES, "room_source"),
+            vol.Optional(CONF_WEATHER_ENTITY, description={"suggested_value": c.get(CONF_WEATHER_ENTITY)}):
+                _WEATHER_SELECTOR,
+            vol.Required(CONF_LWT_TRIM_FORECAST, default=c.get(CONF_LWT_TRIM_FORECAST, "off")):
+                _profile_select(LWT_TRIM_FORECAST_MODES, "lwt_trim_forecast"),
         })
         return self.async_show_form(step_id="home_profile", data_schema=schema)
 

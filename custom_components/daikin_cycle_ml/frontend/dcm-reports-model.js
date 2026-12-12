@@ -14,17 +14,18 @@
 
   const P = (window.DaikinReportsCardParts = window.DaikinReportsCardParts || {});
   const DOMAIN = "daikin_cycle_ml";
-  const LANGS = ["en", "nl", "fr"];
-  const TYPES = ["day", "week", "month", "year", "season"];
+  const LANGS = ["en", "nl", "fr", "it"];
+  const TYPES = ["day", "week", "month", "year", "season", "range"];
   const MODES = ["all", "heating", "dhw", "cooling"];
   const AGAINST = ["previous", "last_year", "none"];
-  const TABS = ["overview", "energy", "temps", "cycling", "events", "compare"];
+  const TABS = ["overview", "energy", "temps", "cycling", "events", "forecast", "compare"];
   const HISTORY = 12;
   const POINTS = ["quality_mean", "buh_share_pct"];
   const SUFFIX = {
-    last_month_report: ["last_month_report", "rapport_vorige_maand", "rapport_du_mois_dernier"],
-    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac"],
-    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle"],
+    last_month_report: ["last_month_report", "rapport_vorige_maand", "rapport_du_mois_dernier", "report_mese_scorso"],
+    hp_specs: ["hp_specs", "wp_specs", "caracteristiques_de_la_pac", "specifiche_pdc"],
+    cycle_state: ["cycle_state", "cyclus_status", "etat_du_cycle", "stato_ciclo"],
+    heat_forecast: ["heat_forecast", "warmtevraag_prognose", "prevision_de_chauffage", "previsione_riscaldamento"],
   };
   /* tiles of the overview: metric, unit, decimals */
   const TILES = [["cop", "", 2], ["el_kwh", "kwh", 0], ["th_kwh", "kwh", 0], ["runtime_h", "h", 0],
@@ -34,7 +35,7 @@
     ["runtime_h", "h", 1], ["cycles", "", 0], ["run_mean_min", "min", 0], ["starts_per_h", "", 2], ["quality_mean", "", 0],
     ["lwt_mean", "°C", 1], ["return_mean", "°C", 1], ["dt_mean", "K", 1], ["flow_mean", "l/min", 1], ["outdoor_mean", "°C", 1],
     ["dd", "", 0], ["buh_min", "min", 0], ["buh_share_pct", "%", 1], ["defrost_count", "", 0], ["alerts_total", "", 0],
-    ["ml_anomalies", "", 0]];
+    ["ml_anomalies", "", 0], ["ua_w_k", "W/K", 0], ["el_delta_pct", "%", 1], ["forecast_wape_pct", "%", 1]];
 
   const esc = (s) => String(s === undefined || s === null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -91,6 +92,7 @@
     for (const id of Object.values(ids || {})) {
       const e = id && hass && hass.entities && hass.entities[id];
       const d = e && e.device_id && hass.devices && hass.devices[e.device_id];
+      if (d && typeof d.config_entry_id === "string" && d.config_entry_id) return d.config_entry_id;   /* HA 2026.8+ (config_entries removed in 2027.8) */
       if (d && Array.isArray(d.config_entries) && d.config_entries.length) return d.config_entries[0];
     }
     return null;
@@ -106,14 +108,28 @@
       against: pick(u.against || c.compare, AGAINST, "previous"),
       tab: pick(u.tab || c.default_tab, TABS, "overview"),
       key: u.key || null,
+      /* the date range: any dates, by default the last 7 days to yesterday */
+      start: u.start || null, end: u.end || null,
     };
+  }
+
+  /* local YYYY-MM-DD, n days before today */
+  function isoDay(n, now) {
+    const d = new Date((now === undefined ? Date.now() : now) - n * 86400000);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function rangeOf(s, now) {
+    let a = s.start || isoDay(7, now), b = s.end || isoDay(1, now);
+    if (b < a) [a, b] = [b, a];
+    return [a, b];
   }
 
   /* service data for get_report */
   function request(entryId, config, ui) {
     const s = uiState(config, ui);
     const data = { period_type: s.type, mode: s.mode, compare: s.against, history: HISTORY, include_days: true };
-    if (s.key) data.period = s.key;
+    if (s.type === "range") [data.start, data.end] = rangeOf(s);
+    else if (s.key) data.period = s.key;
     if (entryId) data.entry_id = entryId;
     return data;
   }
@@ -125,6 +141,13 @@
   /* human period name: "Week 48 · 2026", "November 2026", "2026", "2026/27" */
   function periodLabel(type, key, lang, T) {
     if (!key) return "";
+    if (type === "range") {
+      /* "1 Nov – 28 Nov 2026" */
+      const [a, b] = String(key).split("..");
+      const dd = (k, o) => { const [y, mo, d] = String(k).split("-").map(Number);
+        try { return new Intl.DateTimeFormat(lang, Object.assign({ day: "numeric", month: "short", timeZone: "UTC" }, o)).format(new Date(Date.UTC(y, mo - 1, d, 12))); } catch (e) { return String(k); } };
+      return a === b ? dd(a, { year: "numeric", weekday: "short" }) : dd(a, a.slice(0, 4) === String(b).slice(0, 4) ? {} : { year: "numeric" }) + " – " + dd(b, { year: "numeric" });
+    }
     if (type === "day") {
       const [y, mo, d] = String(key).split("-").map(Number);
       try {
@@ -210,6 +233,11 @@
     m.days = Array.isArray(r.days) ? r.days : [];
     m.hours = Array.isArray(r.hours) ? r.hours : [];   /* day reports (#542) */
     m.byMode = r.by_mode || {};
+    /* #547: heat loss, expected and forecast electricity (whole-day rows) */
+    m.expect = data.expect && typeof data.expect === "object" ? data.expect : null;
+    /* no weather entity, or one that could not be read: the Forecast tab asks for one */
+    const hf = st("heat_forecast"), fa = at("heat_forecast");
+    m.wx = !hf ? null : !fa.weather_entity ? { k: "none" } : fa.weather_error ? { k: "err", e: String(fa.weather_entity) } : null;
     m.scheme = r.scheme || "";
     m.alerts = Object.entries(data.alerts || {}).sort((a, b) => b[1] - a[1]);
     m.checks = Object.entries(data.checks || {}).sort((a, b) => b[1] - a[1]);
@@ -223,9 +251,10 @@
   P.better = {
     cop: true, cop_matched: true, el_per_dd: false, run_mean_min: true, starts_per_h: false, quality_mean: true,
     buh_min: false, buh_share_pct: false, alerts_total: false, ml_anomalies: false,
+    ua_w_k: false, forecast_wape_pct: false,
   };
 
   Object.assign(P, { model: { DOMAIN, LANGS, TYPES, MODES, AGAINST, TABS, HISTORY, SUFFIX, TILES, ROWS,
-    esc, num, fill, pickLang, resolveEntities, entryOf, uiState, request, periodLabel, step, buildModel } });
+    esc, num, fill, pickLang, resolveEntities, entryOf, uiState, request, periodLabel, step, buildModel, isoDay, rangeOf } });
   if (window.__dcmReportsBoot) window.__dcmReportsBoot();
 })();
